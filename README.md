@@ -21,6 +21,10 @@ som [NibePilot](https://github.com/delabrava/nibepilot), och använder inte Love
 - **Lampor:** Släck allt, Tänd allt och en lista över alla lampor.
 - **Hus & bil:** värmepump, bil (klimat, lås och lås upp), el och sol, och elpris med
   billigaste tvåtimmarsperioden.
+- **Elpris:** prisdiagram för i dag och i morgon, hämtat med Tibber-integrationens åtgärd
+  `tibber.get_prices` (eller från en elpris-sensor med `raw_today`/`raw_tomorrow`, t.ex. Nordpool).
+  Staplarna är färgade efter dygnets snitt. Tryck eller dra i diagrammet för att se ett pris.
+  Slå på det under **Inställningar → Energi**.
 - **Dagsbrief:** text från en sensor.
 
 ## Installera

@@ -10,7 +10,9 @@ const FIELDS = [
   { title: "Etiketter överst", help: "Små etiketter under klockan, till exempel post och sopkärl. Inne, elpris, antal hemma och soluppgång visas automatiskt.",
     fields: [{ key: "chips", label: "Sensorer", domains: ["sensor", "binary_sensor"], list: true }] },
   { title: "Energi", fields: [
-    { key: "price", label: "Elpris (t.ex. Nordpool)", domains: ["sensor"] },
+    { key: "price", label: "Elpris just nu (sensor, valfri med Tibber)", domains: ["sensor"] },
+    { key: "price_tibber", label: "Prisdiagram från Tibber (åtgärden tibber.get_prices)", check: true },
+    { key: "price_tibber_home", label: "Hem i Tibber (bara om du har flera, annars tomt)", text: true },
     { key: "power", label: "Förbrukning just nu", domains: ["sensor"] },
     { key: "solar", label: "Solceller just nu", domains: ["sensor"] },
   ] },
@@ -56,6 +58,9 @@ function input(f, value, idx) {
 }
 
 function fieldHTML(f) {
+  if (f.check) {
+    return `<div class="f"><label class="ent show"><input type="checkbox" data-check="${f.key}" ${SET[f.key] ? "checked" : ""}> ${esc(f.label)}</label></div>`;
+  }
   if (f.list) {
     const vals = SET[f.key].length ? SET[f.key] : [""];
     return `<div class="f"><label>${esc(f.label)}</label>
@@ -116,6 +121,7 @@ function renderSettings() {
 function collect() {
   const s = { ...SET };
   document.querySelectorAll("#settings [data-key]").forEach((el) => { s[el.dataset.key] = el.value.trim(); });
+  document.querySelectorAll("#settings [data-check]").forEach((el) => { s[el.dataset.check] = el.checked ? "1" : ""; });
   for (const f of FIELDS.flatMap((g) => g.fields).filter((f) => f.list)) {
     s[f.key] = [...document.querySelectorAll(`#settings [data-list="${f.key}"]`)].map((el) => el.value.trim()).filter(Boolean);
   }

@@ -113,7 +113,7 @@ function renderHeader() {
   const chips = [];
   const chip = (ic, text, cls = "") => chips.push(`<span class="chip">${icon(ic, "i " + cls)}${esc(text)}</span>`);
   if (st(S.indoor_temp)) chip("home", "Inne " + temp(num(S.indoor_temp)), "c-warm");
-  if (st(S.price)) chip("flash", valText(S.price), "c-lit");
+  if (priceNow()) chip("flash", priceNow(), "c-lit");
   const persons = Object.keys(D.states).filter((e) => domainOf(e) === "person");
   if (persons.length) chip("people", `${persons.filter((p) => st(p).s === "home").length} hemma`, "c-ok");
   const rise = st("sun.sun")?.a.next_rising;
@@ -173,12 +173,24 @@ function renderRooms() {
 }
 
 // Elpris: hitta billigaste två timmarna framåt (fungerar med tim- och kvartspriser)
+// Priser: från Tibber (tibber.get_prices) om det är valt, annars från elpris-sensorns attribut
 function pricePoints(id) {
+  if (D.prices?.length) return D.prices.map(([start, end, v]) => ({ start, end, v }));
   const a = st(id)?.a || {};
   const raw = [...(a.raw_today || []), ...(a.tomorrow_valid !== false ? a.raw_tomorrow || [] : [])];
   return raw.map((p) => ({ start: new Date(p.start).getTime(), end: new Date(p.end).getTime(), v: Number(p.value) }))
     .filter((p) => Number.isFinite(p.v) && p.start < p.end);
 }
+const kr = (v) => `${nf(v, 2).replace("-", "−")} kr/kWh`;
+const hh = (t) => String(new Date(t).getHours()).padStart(2, "0");
+// Pris just nu: från Tibber om det är valt (samma som i diagrammet), annars från sensorn
+function priceNow(pts = pricePoints(D.settings.price)) {
+  const p = pts.find((x) => x.start <= Date.now() && Date.now() < x.end);
+  if (p && D.prices?.length) return kr(p.v);
+  if (st(D.settings.price)) return valText(D.settings.price);
+  return p ? kr(p.v) : "";
+}
+
 function cheapestWindow(points, hours = 2) {
   const now = Date.now(), future = points.filter((p) => p.end > now);
   if (!future.length) return null;
@@ -218,9 +230,9 @@ function renderHouse() {
     if (st(S.solar)) parts.push("Sol " + valText(S.solar));
     cards.push(pill({ act: "", ic: "solar", title: "El & sol", sub: parts.join(" · ") }));
   }
-  if (st(S.price)) {
-    const w = cheapestWindow(pricePoints(S.price));
-    cards.push(pill({ act: "price", ic: "flash", title: "Elpris", sub: [valText(S.price), windowText(w)].filter(Boolean).join(" · ") }));
+  const pts = pricePoints(S.price);
+  if (st(S.price) || pts.length) {
+    cards.push(pill({ act: "price", ic: "flash", title: "Elpris", sub: [priceNow(pts), windowText(cheapestWindow(pts))].filter(Boolean).join(" · ") }));
   }
   setHTML($("house-title"), cards.length ? `${icon("home")} Hus & bil` : "");
   setHTML($("house"), cards.join(""));
@@ -284,22 +296,88 @@ function pumpSheet() {
   return head("pump", S.pump_name || "Värmepump") + `<div class="rows">${S.pump_entities.filter(st).map((id) => valueRow(id)).join("")}</div>`;
 }
 
-function priceSheet() {
-  const S = D.settings, pts = pricePoints(S.price), w = cheapestWindow(pts), now = Date.now();
-  let chart = "";
-  if (pts.length) {
-    const max = Math.max(...pts.map((p) => p.v), 0.01), bw = 1000 / pts.length;
-    const bars = pts.map((p, i) => {
-      const h = Math.max(1, (p.v / max) * 120), cls = p.start <= now && now < p.end ? " now" : w && p.start >= w.start && p.end <= w.end ? " cheap" : "";
-      return `<rect class="b${cls}" x="${(i * bw + bw * 0.15).toFixed(1)}" y="${130 - h}" width="${(bw * 0.7).toFixed(1)}" height="${h}" rx="2"/>`;
-    }).join("");
-    const labels = pts.map((p, i) => [p, i]).filter(([p]) => new Date(p.start).getMinutes() === 0 && new Date(p.start).getHours() % 6 === 0)
-      .map(([p, i]) => `<span style="left:${((i / pts.length) * 100).toFixed(2)}%">${String(new Date(p.start).getHours()).padStart(2, "0")}</span>`).join("");
-    chart = `<svg class="bars" viewBox="0 0 1000 130" preserveAspectRatio="none">${bars}</svg><div class="bar-labels">${labels}</div>`;
-  }
-  return head("flash", "Elpris") + `<div class="facts"><div class="fact"><b>${esc(valText(S.price))}</b><span>Just nu</span></div>
-    ${w ? `<div class="fact"><b>${nf(w.avg, 2)} kr/kWh</b><span>Snitt, ${esc(windowText(w))}</span></div>` : ""}</div>${chart}`;
+// Prisdiagram: staplar för i dag och i morgon, färgade efter dygnets snitt.
+// Tryck eller dra i diagrammet för att se priset för en viss tid.
+let pricePts = [];
+
+function priceInfo(i) {
+  const p = pricePts[i];
+  if (!p) return "";
+  const now = p.start <= Date.now() && Date.now() < p.end;
+  const day = new Date(p.start).toDateString() === new Date().toDateString() ? "" : "imorgon ";
+  return `${now ? "Nu · " : ""}${day}kl ${hhmm(p.start)}–${hhmm(p.end)} · ${kr(p.v)}`;
 }
+
+function priceChart(pts) {
+  const now = Date.now(), n = pts.length, bw = 1000 / n;
+  const lo = Math.min(0, ...pts.map((p) => p.v)), hi = Math.max(0.01, ...pts.map((p) => p.v));
+  const y = (v) => 135 - ((v - lo) / (hi - lo)) * 125;
+  // Snitt per dygn, så att "billigt" och "dyrt" jämförs inom samma dag
+  const avg = {};
+  for (const p of pts) {
+    const d = new Date(p.start).toDateString();
+    (avg[d] ||= []).push(p.v);
+  }
+  for (const d in avg) avg[d] = avg[d].reduce((a, b) => a + b, 0) / avg[d].length;
+  let nowIdx = -1, tomorrowIdx = -1;
+  const bars = pts.map((p, i) => {
+    const a = avg[new Date(p.start).toDateString()];
+    let cls = p.v < a * 0.85 ? "cheap" : p.v > a * 1.15 ? "dear" : "mid";
+    if (p.end <= now) cls += " past";
+    if (p.start <= now && now < p.end) { cls = "now"; nowIdx = i; }
+    if (tomorrowIdx < 0 && new Date(p.start).toDateString() !== new Date().toDateString()) tomorrowIdx = i;
+    const top = Math.min(y(p.v), y(0)), h = Math.max(1, Math.abs(y(p.v) - y(0)));
+    return `<rect class="b ${cls}" data-i="${i}" x="${(i * bw + bw * 0.12).toFixed(1)}" y="${top.toFixed(1)}" width="${(bw * 0.76).toFixed(1)}" height="${h.toFixed(1)}" rx="1.5"/>`;
+  }).join("");
+  const divider = tomorrowIdx > 0 ? `<line class="day" x1="${tomorrowIdx * bw}" x2="${tomorrowIdx * bw}" y1="0" y2="140"/>` : "";
+  const pct = (i) => ((i / n) * 100).toFixed(2);
+  const labels = pts.map((p, i) => [p, i]).filter(([p]) => new Date(p.start).getMinutes() === 0 && new Date(p.start).getHours() % 6 === 0)
+    .map(([p, i]) => `<span style="left:${pct(i)}%">${hh(p.start)}</span>`).join("");
+  const days = `<span style="left:0">Idag</span>${tomorrowIdx > 0 ? `<span style="left:${pct(tomorrowIdx)}%">Imorgon</span>` : ""}`;
+  return `<div class="pchart">
+    <div class="pinfo" id="pinfo" data-now="${nowIdx}">${esc(priceInfo(nowIdx))}</div>
+    <div class="bar-labels days">${days}</div>
+    <svg class="bars" viewBox="0 0 1000 140" preserveAspectRatio="none" data-pchart>${divider}${bars}</svg>
+    <div class="bar-labels">${labels}</div>
+    <div class="plegend"><i class="cheap"></i>Billigt <i class="mid"></i>Normalt <i class="dear"></i>Dyrt
+      <span>jämfört med dygnets snitt</span></div></div>`;
+}
+
+function priceSheet() {
+  const S = D.settings, pts = pricePoints(S.price), w = cheapestWindow(pts);
+  pricePts = pts;
+  if (!pts.length) return head("flash", "Elpris") + `<div class="facts"><div class="fact"><b>${esc(priceNow(pts) || "–")}</b><span>Just nu</span></div></div>
+    <p class="muted">Inga priser att visa än.${S.price_tibber ? " Kontrollera att Tibber-integrationen fungerar." : ""}</p>`;
+  const today = pts.filter((p) => new Date(p.start).toDateString() === new Date().toDateString());
+  const lo = today.length ? today.reduce((a, b) => (b.v < a.v ? b : a)) : null;
+  const hi = today.length ? today.reduce((a, b) => (b.v > a.v ? b : a)) : null;
+  const fact = (v, l) => `<div class="fact"><b>${esc(v)}</b><span>${esc(l)}</span></div>`;
+  return head("flash", "Elpris") + `<div class="facts">
+    ${fact(priceNow(pts) || "–", "Just nu")}
+    ${lo ? fact(kr(lo.v), `Lägst idag, kl ${hh(lo.start)}`) : ""}
+    ${hi ? fact(kr(hi.v), `Högst idag, kl ${hh(hi.start)}`) : ""}
+    ${w ? fact(kr(w.avg), w ? windowText(w)[0].toUpperCase() + windowText(w).slice(1) : "") : ""}
+  </div>${priceChart(pts)}`;
+}
+
+// Visa priset där man trycker eller drar i diagrammet
+let priceTouch = false;
+function priceSelect(ev) {
+  const svg = document.querySelector("[data-pchart]");
+  if (!svg || !pricePts.length) return;
+  const r = svg.getBoundingClientRect();
+  const i = Math.max(0, Math.min(pricePts.length - 1, Math.floor(((ev.clientX - r.left) / r.width) * pricePts.length)));
+  svg.querySelectorAll(".sel").forEach((el) => el.classList.remove("sel"));
+  svg.querySelector(`[data-i="${i}"]`)?.classList.add("sel");
+  $("pinfo").textContent = priceInfo(i);
+  holdSheetUntil = Date.now() + 6000;
+}
+document.addEventListener("pointerdown", (ev) => {
+  if (ev.target.closest("[data-pchart]")) { priceTouch = true; priceSelect(ev); }
+});
+document.addEventListener("pointermove", (ev) => { if (priceTouch) priceSelect(ev); });
+document.addEventListener("pointerup", () => { priceTouch = false; });
+document.addEventListener("pointercancel", () => { priceTouch = false; });
 
 function renderSheet(force = false) {
   if (!openSheet || !D) return;

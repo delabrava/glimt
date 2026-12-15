@@ -121,7 +121,7 @@ class DemoHomeAssistant:
     def default_settings(self) -> dict:
         return {
             "weather": "weather.hem", "outdoor_temp": "sensor.ute_temperatur", "indoor_temp": "sensor.inne_medel",
-            "price": "sensor.nordpool", "power": "sensor.forbrukning", "solar": "sensor.solceller",
+            "price": "sensor.nordpool", "price_tibber": "1", "power": "sensor.forbrukning", "solar": "sensor.solceller",
             "pump_name": "Värmepump", "pump_entities": [
                 "sensor.nibe_driftlage", "sensor.nibe_kompressor_hz", "sensor.nibe_gradminuter", "sensor.nibe_tillsats",
                 "sensor.nibe_bt2_framledning", "sensor.nibe_bt7_varmvatten", "sensor.nibe_bt10_kb_in"],
@@ -145,6 +145,15 @@ class DemoHomeAssistant:
     def auto_hidden(self):
         # Som HA:s entity_category: LED-indikatorer och barnlås är "konfiguration"
         return {"light.brytare_kontor_led", "switch.kaffe_barnlas"}
+
+    def tibber_prices(self, start, end):
+        # Samma format som tibber.get_prices i HA
+        day = datetime.fromisoformat(start).astimezone()
+        rows = []
+        for d in range(2):
+            for p in _prices(day + timedelta(days=d), 10 + d):
+                rows.append({"start_time": p["start"].replace("T", " "), "price": p["value"]})
+        return {"prices": {"Hemma": rows}}
 
     def history(self, entity_id, start):
         now = time.time()

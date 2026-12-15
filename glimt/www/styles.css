@@ -174,12 +174,22 @@ input[type="range"] { width: 100%; margin: .7rem 0 .1rem; accent-color: var(--li
 .btn.warn { background: var(--warm); color: #fff; }
 .btn:disabled { opacity: .5; }
 
-.bars { display: block; width: 100%; height: 9rem; margin-top: .5rem; }
-.bars .b { fill: var(--muted); opacity: .35; }
-.bars .b.now { fill: var(--lit-strong); opacity: 1; }
-.bars .b.cheap { fill: var(--ok); opacity: .8; }
+.pchart { margin-top: .4rem; }
+.pinfo { font-weight: 600; font-variant-numeric: tabular-nums; min-height: 1.5rem; margin-bottom: .3rem; }
+.bars { display: block; width: 100%; height: clamp(8rem, 30vh, 12rem); touch-action: none; cursor: crosshair; }
+.bars .b { transition: opacity .15s; }
+.bars .cheap { fill: var(--ok); } .bars .mid { fill: var(--muted); opacity: .55; } .bars .dear { fill: var(--warm); }
+.bars .past { opacity: .25; }
+.bars .now { fill: var(--lit-strong); }
+.bars .sel { fill: var(--text); opacity: 1; }
+.bars .day { stroke: var(--muted); stroke-dasharray: 3 3; opacity: .5; vector-effect: non-scaling-stroke; }
 .bar-labels { position: relative; height: 1.2rem; color: var(--muted); font-size: .75rem; }
 .bar-labels span { position: absolute; top: .2rem; }
+.bar-labels.days span { top: 0; font-weight: 600; }
+.plegend { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .7rem; color: var(--muted); font-size: .78rem; margin-top: .4rem; }
+.plegend i { display: inline-block; width: .7rem; height: .7rem; border-radius: 2px; margin-right: -.4rem; }
+.plegend i.cheap { background: var(--ok); } .plegend i.mid { background: var(--muted); opacity: .55; } .plegend i.dear { background: var(--warm); }
+.muted { color: var(--muted); }
 
 /* --- Inställningar -------------------------------------------------- */
 .settings h1 { font-size: 2rem; margin-bottom: .5rem; }

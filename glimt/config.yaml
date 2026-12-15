@@ -1,6 +1,6 @@
 name: "Glimt"
 description: "Snabb dashboard för hemmet i sidopanelen: rum, lampor, väder, elpris, värmepump och bil."
-version: "0.3.0"
+version: "0.4.0"
 slug: "glimt"
 init: false
 arch:

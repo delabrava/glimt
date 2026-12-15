@@ -61,6 +61,8 @@ ALLOWED_SERVICES = {
 DEFAULT_SETTINGS = {
     "weather": "", "outdoor_temp": "", "indoor_temp": "",
     "price": "", "power": "", "solar": "",
+    "price_tibber": "",       # "1" = hämta prisdiagram med tibber.get_prices
+    "price_tibber_home": "",  # vilket hem i Tibber, om det finns flera
     "pump_name": "Värmepump", "pump_entities": [],
     "car_name": "Bil", "car_battery": "", "car_range": "", "car_charging": "",
     "car_lock": "", "car_climate": "", "car_entities": [],
@@ -116,6 +118,10 @@ class HomeAssistant:
 
     def call(self, domain: str, service: str, data: dict):
         self._req("POST", f"/services/{domain}/{service}", data)
+
+    def tibber_prices(self, start: str, end: str) -> dict:
+        res = self._req("POST", "/services/tibber/get_prices?return_response", {"start": start, "end": end})
+        return (res or {}).get("service_response", {})
 
     def auto_hidden(self) -> set[str]:
         """Entiteter som HA märker som konfiguration/diagnostik, t.ex. LED-indikatorer.
@@ -354,6 +360,34 @@ def outdoor_history(entity_id: str) -> dict | None:
     return res
 
 
+def tibber_prices(home: str) -> list[list[float]]:
+    """Priser för i dag och i morgon via tibber.get_prices: [[start_ms, slut_ms, pris], ...].
+
+    Fungerar med både tim- och kvartspriser; varje period slutar där nästa börjar.
+    """
+    today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    fmt = "%Y-%m-%d %H:%M:%S"
+    resp = ha.tibber_prices(today.strftime(fmt), (today + timedelta(days=2)).strftime(fmt))
+    homes = resp.get("prices") or {}
+    if not homes:
+        raise RuntimeError("Tibber gav inga priser")
+    rows = homes.get(home) if home in homes else next(iter(homes.values()))
+    pts = []
+    for r in rows:
+        t = r["start_time"]
+        dt = t if isinstance(t, datetime) else datetime.fromisoformat(str(t))
+        pts.append([dt.timestamp() * 1000, float(r["price"])])
+    pts.sort()
+    out = []
+    for i, (start, price) in enumerate(pts):
+        if i + 1 < len(pts):
+            end = pts[i + 1][0]
+        else:
+            end = start + (start - pts[i - 1][0] if i else 3600e3)
+        out.append([start, end, round(price, 4)])
+    return out
+
+
 def dashboard() -> dict:
     s = load_settings()
     states = cache.get("states", 1.5, ha.states)
@@ -386,7 +420,17 @@ def dashboard() -> dict:
             outdoor = cache.get("hist:" + s["outdoor_temp"], 300, lambda: outdoor_history(s["outdoor_temp"]))
         except Exception:
             outdoor = None
-    return {"settings": s, "rooms": rooms, "states": slim, "outdoor": outdoor, "demo": DEMO}
+    prices = None
+    if s["price_tibber"]:
+        def fetch():
+            try:
+                return tibber_prices(s["price_tibber_home"])
+            except Exception as exc:
+                print(f"[Glimt] tibber.get_prices misslyckades: {exc}")
+                return None
+        # Morgondagens priser kommer vid lunch; hämta om var 15:e minut och vid datumbyte
+        prices = cache.get(f"tibber:{datetime.now():%Y-%m-%d}:{s['price_tibber_home']}", 900, fetch)
+    return {"settings": s, "rooms": rooms, "states": slim, "outdoor": outdoor, "prices": prices, "demo": DEMO}
 
 
 def all_entities() -> dict:
