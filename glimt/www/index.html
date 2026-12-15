@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="light dark" />
+  <title>Glimt</title>
+  <!-- Relativa sökvägar ("./") behövs: under ingress ligger sidan på en lång, slumpad adress -->
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <main id="home" class="page">
+    <header class="top">
+      <div>
+        <h1 id="greeting" class="serif">Hej</h1>
+        <div id="date" class="date serif"></div>
+      </div>
+      <div class="clock-wrap">
+        <div id="clock" class="clock serif">--:--</div>
+        <div id="weather" class="weather"></div>
+      </div>
+    </header>
+
+    <div id="chips" class="chips"></div>
+    <section id="outdoor"></section>
+
+    <h2 class="section-title" id="rooms-title"></h2>
+    <section id="rooms" class="grid rooms"></section>
+
+    <h2 class="section-title" id="lights-title"></h2>
+    <section id="lights" class="grid rooms"></section>
+
+    <h2 class="section-title" id="house-title"></h2>
+    <section id="house" class="grid house"></section>
+
+    <div id="brief-wrap"></div>
+
+    <footer>
+      <span id="status" class="status"></span>
+      <a href="#installningar" class="link">Inställningar</a>
+    </footer>
+  </main>
+
+  <main id="settings" class="page" hidden></main>
+
+  <dialog id="sheet"><div id="sheet-body"></div></dialog>
+
+  <script src="./icons.js"></script>
+  <script src="./app.js"></script>
+  <script src="./settings.js"></script>
+</body>
+</html>

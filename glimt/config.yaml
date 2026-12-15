@@ -1,0 +1,17 @@
+name: "Glimt"
+description: "Snabb dashboard för hemmet i sidopanelen: rum, lampor, väder, elpris, värmepump och bil."
+version: "0.1.0"
+slug: "glimt"
+init: false
+arch:
+  - aarch64
+  - amd64
+  - armv7
+homeassistant_api: true
+ingress: true
+ingress_port: 8099
+panel_icon: "mdi:view-dashboard-variant"
+panel_title: "Glimt"
+panel_admin: false        # synlig även för vanliga användare, t.ex. väggplattan
+startup: application
+boot: auto

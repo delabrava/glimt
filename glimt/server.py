@@ -1,0 +1,352 @@
+"""Glimt: server för ett Home Assistant-tillägg med ingress.
+
+Serverar dashboarden i ./www och ett litet API som den använder:
+
+  GET  api/dashboard  allt som startsidan behöver, i ett anrop
+  GET  api/entities   alla entiteter (för inställningssidan)
+  GET  api/settings   inställningarna
+  POST api/settings   spara inställningarna
+  POST api/service    slå av/på, lås, starta klimat osv.
+
+Bara Pythons standardbibliotek. Utan SUPERVISOR_TOKEN körs ett demoläge
+med påhittade värden: python3 server.py, öppna http://localhost:8099
+"""
+from __future__ import annotations
+
+import json
+import mimetypes
+import os
+import threading
+import time
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+PORT = int(os.environ.get("PORT", "8099"))
+WWW = Path(__file__).parent / "www"
+TOKEN = os.environ.get("SUPERVISOR_TOKEN", "")
+DEMO = not TOKEN
+DATA = Path(os.environ.get("GLIMT_DATA") or ("/data" if not DEMO else Path(__file__).parent / ".demo-data"))
+
+# Ingress-proxyn i HA har alltid den här adressen. Allt annat nekas.
+INGRESS_IP = "172.30.32.2"
+
+# Vilka entiteter i rummen som skickas till dashboarden
+AREA_DOMAINS = {"light", "switch", "sensor", "binary_sensor", "cover", "climate", "lock", "fan"}
+AREA_ATTRS = {"friendly_name", "unit_of_measurement", "device_class", "brightness",
+              "supported_color_modes", "icon", "current_temperature"}
+
+# Vad dashboarden får göra, och bara med entiteter den känner till
+ALLOWED_SERVICES = {
+    "light": {"turn_on", "turn_off", "toggle"},
+    "switch": {"turn_on", "turn_off", "toggle"},
+    "fan": {"turn_on", "turn_off", "toggle"},
+    "input_boolean": {"turn_on", "turn_off", "toggle"},
+    "cover": {"open_cover", "close_cover", "stop_cover", "toggle"},
+    "lock": {"lock", "unlock"},
+    "button": {"press"},
+    "climate": {"turn_on", "turn_off"},
+}
+
+DEFAULT_SETTINGS = {
+    "weather": "", "outdoor_temp": "", "indoor_temp": "",
+    "price": "", "power": "", "solar": "",
+    "pump_name": "Värmepump", "pump_entities": [],
+    "car_name": "Bil", "car_battery": "", "car_range": "", "car_charging": "",
+    "car_lock": "", "car_climate": "", "car_entities": [],
+    "chips": [], "brief": "", "hidden_areas": [],
+}
+ENTITY_KEYS = ["weather", "outdoor_temp", "indoor_temp", "price", "power", "solar",
+               "car_battery", "car_range", "car_charging", "car_lock", "car_climate", "brief"]
+LIST_KEYS = ["pump_entities", "car_entities", "chips"]
+
+
+# --- Home Assistant --------------------------------------------------------
+class HomeAssistant:
+    API = "http://supervisor/core/api"
+
+    def _req(self, method: str, path: str, body=None, raw=False):
+        req = urllib.request.Request(
+            self.API + path, method=method,
+            data=json.dumps(body).encode() if body is not None else None,
+            headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=15) as res:
+            data = res.read()
+            return data.decode() if raw else json.loads(data or b"null")
+
+    def states(self) -> list[dict]:
+        return self._req("GET", "/states")
+
+    def areas(self) -> list[dict]:
+        # Rummen finns bara i HA:s register; via en mall går de att läsa med REST.
+        tpl = (
+            "{% set ns = namespace(out=[]) %}"
+            "{% for a in areas() %}"
+            "{% set ns.out = ns.out + [{'id': a, 'name': area_name(a), 'entities': area_entities(a)}] %}"
+            "{% endfor %}{{ ns.out | tojson }}"
+        )
+        return json.loads(self._req("POST", "/template", {"template": tpl}, raw=True))
+
+    def history(self, entity_id: str, start: datetime) -> list[tuple[float, float]]:
+        q = urllib.parse.urlencode({"filter_entity_id": entity_id})
+        path = f"/history/period/{urllib.parse.quote(start.isoformat())}?{q}&minimal_response&no_attributes"
+        rows = (self._req("GET", path) or [[]])[0]
+        out = []
+        for r in rows:
+            try:
+                ts = datetime.fromisoformat(r["last_changed"]).timestamp()
+                out.append((ts, float(r["state"])))
+            except (KeyError, ValueError, TypeError):
+                pass
+        return out
+
+    def call(self, domain: str, service: str, data: dict):
+        self._req("POST", f"/services/{domain}/{service}", data)
+
+
+if DEMO:
+    from demo import DemoHomeAssistant
+    ha = DemoHomeAssistant()
+else:
+    ha = HomeAssistant()
+
+
+# --- Inställningar -------------------------------------------------------
+_settings_lock = threading.Lock()
+
+
+def load_settings() -> dict:
+    s = dict(DEFAULT_SETTINGS)
+    try:
+        s.update(json.loads((DATA / "glimt.json").read_text()))
+    except (OSError, ValueError):
+        if DEMO:
+            s.update(ha.default_settings())
+    return s
+
+
+def clean_settings(raw: dict) -> dict:
+    out = dict(DEFAULT_SETTINGS)
+    for k, default in DEFAULT_SETTINGS.items():
+        v = raw.get(k, default)
+        if isinstance(default, list):
+            out[k] = [str(x).strip() for x in v if str(x).strip()] if isinstance(v, list) else []
+        else:
+            out[k] = str(v).strip()[:200]
+    return out
+
+
+def save_settings(s: dict):
+    with _settings_lock:
+        DATA.mkdir(parents=True, exist_ok=True)
+        tmp = DATA / "glimt.json.tmp"
+        tmp.write_text(json.dumps(s, ensure_ascii=False, indent=2))
+        tmp.replace(DATA / "glimt.json")
+
+
+def configured_ids(s: dict) -> set[str]:
+    ids = {s[k] for k in ENTITY_KEYS if s.get(k)}
+    for k in LIST_KEYS:
+        ids.update(s.get(k, []))
+    return ids
+
+
+# --- Cache, så att flera skärmar inte belastar HA -----------------------
+class Cache:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.items: dict[str, tuple[float, object]] = {}
+
+    def get(self, key: str, max_age: float, fn):
+        with self.lock:
+            hit = self.items.get(key)
+            if hit and time.time() - hit[0] < max_age:
+                return hit[1]
+        value = fn()
+        with self.lock:
+            self.items[key] = (time.time(), value)
+        return value
+
+    def clear(self):
+        with self.lock:
+            self.items.clear()
+
+
+cache = Cache()
+
+
+def outdoor_history(entity_id: str) -> dict | None:
+    """Kurva för senaste dygnet plus max/min sedan midnatt."""
+    if not entity_id:
+        return None
+    now = datetime.now().astimezone()
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    start = min(midnight, now - timedelta(hours=24))
+    pts = ha.history(entity_id, start.astimezone(timezone.utc))
+    today = [p for p in pts if p[0] >= midnight.timestamp()]
+    curve = [p for p in pts if p[0] >= (now - timedelta(hours=24)).timestamp()]
+    step = max(1, len(curve) // 150)
+    res = {"points": [[round(t * 1000), v] for t, v in curve[::step]]}
+    if today:
+        hi = max(today, key=lambda p: p[1])
+        lo = min(today, key=lambda p: p[1])
+        res.update(max=hi[1], max_at=hi[0] * 1000, min=lo[1], min_at=lo[0] * 1000)
+    return res
+
+
+def dashboard() -> dict:
+    s = load_settings()
+    states = cache.get("states", 1.5, ha.states)
+    areas = cache.get("areas", 60, ha.areas)
+    by_id = {st["entity_id"]: st for st in states}
+    wanted = configured_ids(s)
+
+    out_areas = []
+    area_ids: set[str] = set()
+    for a in areas:
+        if a["id"] in s["hidden_areas"]:
+            continue
+        ents = [e for e in a["entities"] if e in by_id and e.split(".")[0] in AREA_DOMAINS]
+        area_ids.update(ents)
+        out_areas.append({"id": a["id"], "name": a["name"], "entities": ents})
+
+    slim = {}
+    for eid, st in by_id.items():
+        domain = eid.split(".")[0]
+        if eid in wanted:
+            attrs = st.get("attributes", {})
+        elif eid in area_ids:
+            attrs = {k: v for k, v in st.get("attributes", {}).items() if k in AREA_ATTRS}
+        elif domain == "person" or eid == "sun.sun":
+            attrs = {k: v for k, v in st.get("attributes", {}).items()
+                     if k in ("friendly_name", "next_rising", "next_setting")}
+        else:
+            continue
+        slim[eid] = {"s": st["state"], "a": attrs, "t": st.get("last_changed")}
+
+    outdoor = None
+    if s["outdoor_temp"]:
+        try:
+            outdoor = cache.get("hist:" + s["outdoor_temp"], 300, lambda: outdoor_history(s["outdoor_temp"]))
+        except Exception:
+            outdoor = None
+    return {"settings": s, "areas": out_areas, "states": slim, "outdoor": outdoor, "demo": DEMO}
+
+
+def all_entities() -> dict:
+    """Allt till inställningssidan: alla entiteter och alla rum, även dolda."""
+    states = cache.get("states", 1.5, ha.states)
+    areas = cache.get("areas", 60, ha.areas)
+    area_of = {}
+    for a in areas:
+        for e in a["entities"]:
+            area_of[e] = a["name"]
+    out = []
+    for st in states:
+        a = st.get("attributes", {})
+        out.append({
+            "id": st["entity_id"], "name": a.get("friendly_name", st["entity_id"]),
+            "state": st["state"], "unit": a.get("unit_of_measurement", ""),
+            "dc": a.get("device_class", ""), "area": area_of.get(st["entity_id"], ""),
+        })
+    return {"entities": sorted(out, key=lambda e: e["id"]), "areas": areas}
+
+
+def known_ids() -> set[str]:
+    d = dashboard()
+    ids = configured_ids(d["settings"])
+    for a in d["areas"]:
+        ids.update(a["entities"])
+    return ids
+
+
+def call_service(body: dict) -> tuple[int, dict]:
+    domain, service = body.get("domain", ""), body.get("service", "")
+    targets = body.get("entity_id")
+    targets = targets if isinstance(targets, list) else [targets]
+    if service not in ALLOWED_SERVICES.get(domain, set()):
+        return 403, {"error": "tjänsten är inte tillåten"}
+    known = known_ids()
+    if not targets or any(not isinstance(t, str) or t.split(".")[0] != domain or t not in known for t in targets):
+        return 403, {"error": "okänd entitet"}
+    data = {"entity_id": targets}
+    if domain == "light" and service == "turn_on" and "brightness_pct" in body.get("data", {}):
+        data["brightness_pct"] = max(1, min(100, int(body["data"]["brightness_pct"])))
+    ha.call(domain, service, data)
+    cache.items.pop("states", None)
+    return 200, {"ok": True}
+
+
+# --- HTTP -----------------------------------------------------------------
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def _allowed(self) -> bool:
+        return DEMO or self.client_address[0] in (INGRESS_IP, "127.0.0.1")
+
+    def _send(self, code: int, body: bytes, ctype="application/json; charset=utf-8", cache_s=0):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", f"max-age={cache_s}" if cache_s else "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, data, code=200):
+        self._send(code, json.dumps(data, ensure_ascii=False).encode())
+
+    def _body(self) -> dict:
+        length = min(int(self.headers.get("Content-Length", 0)), 256 * 1024)
+        data = json.loads(self.rfile.read(length) or b"{}")
+        if not isinstance(data, dict):
+            raise ValueError
+        return data
+
+    def do_GET(self):
+        if not self._allowed():
+            return self._send(403, b"forbidden", "text/plain")
+        path = self.path.split("?")[0]
+        try:
+            if path == "/api/dashboard":
+                return self._json(dashboard())
+            if path == "/api/entities":
+                return self._json(all_entities())
+            if path == "/api/settings":
+                return self._json(load_settings())
+        except Exception as exc:
+            return self._json({"error": str(exc)}, 502)
+        file = (WWW / (path.lstrip("/") or "index.html")).resolve()
+        if not file.is_file() or WWW.resolve() not in file.parents:
+            return self._send(404, b"not found", "text/plain")
+        ctype = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype.endswith("javascript"):
+            ctype += "; charset=utf-8"
+        self._send(200, file.read_bytes(), ctype)
+
+    def do_POST(self):
+        if not self._allowed():
+            return self._send(403, b"forbidden", "text/plain")
+        try:
+            body = self._body()
+        except (ValueError, TypeError):
+            return self._json({"error": "felaktig förfrågan"}, 400)
+        try:
+            if self.path == "/api/settings":
+                save_settings(clean_settings(body))
+                cache.clear()
+                return self._json({"ok": True})
+            if self.path == "/api/service":
+                code, res = call_service(body)
+                return self._json(res, code)
+        except Exception as exc:
+            return self._json({"error": str(exc)}, 502)
+        self._send(404, b"not found", "text/plain")
+
+
+if __name__ == "__main__":
+    print(f"[Glimt] port {PORT}, {'DEMOLÄGE' if DEMO else 'ansluten till Home Assistant'}")
+    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
