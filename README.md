@@ -16,8 +16,8 @@ som [NibePilot](https://github.com/delabrava/nibepilot), och använder inte Love
 - **Överst:** hälsning, klocka och väder, plus etiketter för inne, elpris, antal hemma,
   soluppgång och valfria sensorer (till exempel post och sopkärl).
 - **Ute:** temperatur med max och min sedan midnatt och en kurva för det senaste dygnet.
-- **Rum:** hämtas automatiskt från rummen (områdena) i HA. Ett tryck öppnar lampor med
-  ljusstyrka, temperatur och garageport.
+- **Rum:** alla rum från HA. Ett tryck öppnar temperatur, luftfuktighet, luftkvalitet och
+  lampor med ljusstyrka.
 - **Lampor:** Släck allt, Tänd allt och en lista över alla lampor.
 - **Hus & bil:** värmepump, bil (klimat, lås och lås upp), el och sol, och elpris med
   billigaste tvåtimmarsperioden.
@@ -30,17 +30,17 @@ som [NibePilot](https://github.com/delabrava/nibepilot), och använder inte Love
 3. Öppna Glimt och tryck på **Inställningar** längst ner. Där ser du hur rummen är indelade,
    och där väljer du väder, elpris, värmepump och bil.
 
-### Vad som syns i rummen
+### Rum
 
-Rummen och vad som ligger i dem hämtas från rumsindelningen (områdena) i Home Assistant.
-Under **Inställningar → Rum** i Glimt kan du:
+Glimt hämtar alla rum (områden) från Home Assistant. Under **Inställningar → Rum** trycker
+du på ett rum och väljer:
 
-- bocka ur hela rum eller enskilda lampor, givare och strömbrytare (det ändrar ingenting i HA),
-- välja vilken temperaturgivare som visas när ett rum har flera.
+- om rummet ska visas i Glimt,
+- en givare för **temperatur**, en för **luftfuktighet** och en för **luftkvalitet**,
+- valfritt antal **lampor** (även smarta kontakter, `switch.*`).
 
-Entiteter som HA märker som *konfiguration* eller *diagnostik*, till exempel LED-indikatorer
-och barnlås, och entiteter som du har gömt i HA, döljs automatiskt. Om något ligger i fel rum
-ändrar du det i HA under **Inställningar → Områden, etiketter och zoner**.
+Sökrutan visar entiteter som ligger i rummet i HA först. Rum som inte har ställts in än får
+ett förslag utifrån vad som ligger i rummet i HA. Inget ändras i Home Assistant.
 
 Inställningarna sparas i tillägget och följer med i säkerhetskopior. Panelen syns för alla
 användare (`panel_admin: false`), så även väggplattan kan använda den om den är inloggad

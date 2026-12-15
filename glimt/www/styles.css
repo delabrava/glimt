@@ -206,18 +206,22 @@ legend { font-weight: 600; font-size: 1.1rem; padding: 0; float: left; width: 10
 .ac-empty { padding: .7rem .8rem; color: var(--muted); }
 .multi { display: flex; gap: .4rem; margin-bottom: .4rem; }
 .multi .btn { min-height: auto; padding: .4rem .8rem; }
-.area { border-top: 1px solid var(--line); padding: .7rem 0; clear: both; }
-.area-head { display: flex; align-items: center; gap: .6rem; font-weight: 600; }
-.area-ents { color: var(--muted); font-size: .85rem; margin: .3rem 0 0 1.6rem; line-height: 1.5; }
-.ent-group { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .9rem; margin-top: .45rem; }
-.ent-group > span:first-child { width: 100%; font-weight: 600; font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; }
-.ent { display: inline-flex; align-items: center; gap: .35rem; color: var(--text); cursor: pointer; }
-.ent input, .area-head input { width: 1.15rem; height: 1.15rem; accent-color: var(--lit-strong); }
-.ent-group.auto .ent { color: var(--muted); cursor: default; }
-.ent-group .why { width: 100%; font-size: .75rem; }
-.area-ents select {
-  font: inherit; padding: .45rem .6rem; border-radius: .6rem; border: 1px solid var(--line);
-  background: var(--card-solid); color: var(--text); max-width: 100%;
+.room-cfg { border-top: 1px solid var(--line); clear: both; }
+.room-cfg summary {
+  list-style: none; cursor: pointer; display: flex; justify-content: space-between; align-items: center;
+  gap: .8rem; padding: .85rem 0;
 }
+.room-cfg summary::-webkit-details-marker { display: none; }
+.room-cfg summary::after { content: "›"; color: var(--muted); font-size: 1.4rem; transition: transform .2s; }
+.room-cfg[open] summary::after { transform: rotate(90deg); }
+.rc-name { font-weight: 600; }
+.rc-sum { flex: 1; text-align: right; color: var(--muted); font-size: .85rem; }
+.room-cfg.off .rc-name { color: var(--muted); }
+.tag { background: var(--lit); color: var(--text); font-size: .7rem; font-weight: 700; padding: .1rem .45rem; border-radius: 999px; vertical-align: middle; }
+.rc-body { padding: 0 0 1rem; }
+.ent { display: inline-flex; align-items: center; gap: .45rem; color: var(--text); cursor: pointer; }
+.ent.show { margin: .2rem 0 1rem; font-weight: 600; }
+.ent input { width: 1.2rem; height: 1.2rem; accent-color: var(--lit-strong); }
+.room-cfg.off .rc-body .f { display: none; }
 .save-bar { position: sticky; bottom: 0; display: flex; gap: .6rem; padding: 1rem 0; background: linear-gradient(transparent, var(--bg) 30%); }
 .save-bar .btn { flex: 1; }

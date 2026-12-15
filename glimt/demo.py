@@ -50,6 +50,7 @@ class DemoHomeAssistant:
             _light("light.fonsterlampa", "Fönsterlampa", True, 80),
             _sensor("sensor.vardagsrum_temperatur", "Vardagsrum temperatur", 20.7, "°C", "temperature"),
             _sensor("sensor.vardagsrum_luftfuktighet", "Vardagsrum luftfuktighet", 38, "%", "humidity"),
+            _sensor("sensor.vardagsrum_co2", "Vardagsrum koldioxid", 612, "ppm", "carbon_dioxide"),
             # Hall
             _light("light.hall_tak", "Hall tak", True), _light("light.entre", "Entré", True, 180),
             _sensor("sensor.hall_temperatur", "Hall temperatur", 20.7, "°C", "temperature"),
@@ -108,7 +109,8 @@ class DemoHomeAssistant:
             ("kok", "Kök", ["light.kok_tak", "light.kok_bank", "light.kok_fonster", "light.kok_skap", "sensor.kylskap_temperatur",
                      "sensor.kok_temperatur", "switch.kaffe_barnlas"]),
             ("vardagsrum", "Vardagsrum", ["light.vardagsrum_tak", "light.golvlampa", "light.fonsterlampa",
-                                          "sensor.vardagsrum_temperatur", "sensor.vardagsrum_luftfuktighet"]),
+                                          "sensor.vardagsrum_temperatur", "sensor.vardagsrum_luftfuktighet",
+                                          "sensor.vardagsrum_co2"]),
             ("hall", "Hall & entré", ["light.hall_tak", "light.entre", "sensor.hall_temperatur"]),
             ("kontor", "Kontor", ["light.kontor_tak", "light.skrivbord", "light.brytare_kontor_led"]),
             ("sovrum", "Sovrum", ["light.sovrum_tak", "light.sanglampa", "sensor.sovrum_temperatur"]),
@@ -158,10 +160,12 @@ class DemoHomeAssistant:
     def call(self, domain, service, data):
         for eid in data["entity_id"]:
             st = self._states[eid]
-            if domain == "light":
+            if domain in ("light", "switch"):
                 on = {"turn_on": True, "turn_off": False}.get(service, st["state"] != "on")
                 st["state"] = "on" if on else "off"
-                if on:
+                if domain == "switch":
+                    pass
+                elif on:
                     pct = data.get("brightness_pct")
                     st["attributes"]["brightness"] = round(pct * 2.55) if pct else st["attributes"].get("brightness") or 200
                 else:

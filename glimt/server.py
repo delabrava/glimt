@@ -37,7 +37,12 @@ DATA = Path(os.environ.get("GLIMT_DATA") or ("/data" if not DEMO else Path(__fil
 INGRESS_IP = "172.30.32.2"
 
 # Vilka entiteter i rummen som skickas till dashboarden
-AREA_DOMAINS = {"light", "switch", "sensor", "binary_sensor", "cover", "climate", "lock", "fan"}
+# Ett rum har en plats per givare och valfritt antal lampor
+ROOM_SLOTS = ("temp", "humidity", "air")
+LIGHT_DOMAINS = ("light", "switch")  # en smart kontakt kan vara en lampa
+# Förslag för luftkvalitet, i den här ordningen
+AIR_CLASSES = ("carbon_dioxide", "aqi", "pm25", "volatile_organic_compounds",
+               "volatile_organic_compounds_parts", "pm10", "pm1")
 AREA_ATTRS = {"friendly_name", "unit_of_measurement", "device_class", "brightness",
               "supported_color_modes", "icon", "current_temperature"}
 
@@ -59,9 +64,10 @@ DEFAULT_SETTINGS = {
     "pump_name": "Värmepump", "pump_entities": [],
     "car_name": "Bil", "car_battery": "", "car_range": "", "car_charging": "",
     "car_lock": "", "car_climate": "", "car_entities": [],
-    "chips": [], "brief": "", "hidden_areas": [],
-    "hidden_entities": [],   # dolda i Glimt, men kvar i HA
-    "room_temp": {},         # rum-id -> vald temperaturgivare
+    "chips": [], "brief": "",
+    # rum-id -> {"enabled", "temp", "humidity", "air", "lights"}.
+    # Rum som saknas här får ett förslag utifrån vad som ligger i rummet i HA.
+    "rooms": {},
 }
 ENTITY_KEYS = ["weather", "outdoor_temp", "indoor_temp", "price", "power", "solar",
                "car_battery", "car_range", "car_charging", "car_lock", "car_climate", "brief"]
@@ -112,13 +118,13 @@ class HomeAssistant:
         self._req("POST", f"/services/{domain}/{service}", data)
 
     def auto_hidden(self) -> set[str]:
-        """Entiteter som HA märker som konfiguration/diagnostik eller som är gömda.
+        """Entiteter som HA märker som konfiguration/diagnostik, t.ex. LED-indikatorer.
 
-        Det står bara i entitetsregistret, som bara går att läsa via WebSocket.
+        Används bara för att inte föreslå dem i rummen. Det står bara i
+        entitetsregistret, som bara går att läsa via WebSocket.
         """
         entries = ws_command("config/entity_registry/list")
-        return {e["entity_id"] for e in entries
-                if e.get("entity_category") in ("config", "diagnostic") or e.get("hidden_by")}
+        return {e["entity_id"] for e in entries if e.get("entity_category") in ("config", "diagnostic")}
 
 
 def ws_command(msg_type: str, timeout: float = 20):
@@ -212,12 +218,22 @@ def load_settings() -> dict:
     return s
 
 
+def clean_room(r) -> dict:
+    r = r if isinstance(r, dict) else {}
+    out = {"enabled": bool(r.get("enabled", True))}
+    for slot in ROOM_SLOTS:
+        out[slot] = str(r.get(slot) or "").strip()[:200]
+    lights = r.get("lights") if isinstance(r.get("lights"), list) else []
+    out["lights"] = list(dict.fromkeys(str(x).strip() for x in lights if str(x).strip()))
+    return out
+
+
 def clean_settings(raw: dict) -> dict:
     out = dict(DEFAULT_SETTINGS)
     for k, default in DEFAULT_SETTINGS.items():
         v = raw.get(k, default)
-        if isinstance(default, dict):
-            out[k] = {str(a): str(b).strip() for a, b in v.items() if str(b).strip()} if isinstance(v, dict) else {}
+        if k == "rooms":
+            out[k] = {str(a): clean_room(b) for a, b in v.items()} if isinstance(v, dict) else {}
         elif isinstance(default, list):
             out[k] = [str(x).strip() for x in v if str(x).strip()] if isinstance(v, list) else []
         else:
@@ -238,6 +254,46 @@ def configured_ids(s: dict) -> set[str]:
     for k in LIST_KEYS:
         ids.update(s.get(k, []))
     return ids
+
+
+def suggest_room(area: dict, by_id: dict, skip: set[str], s: dict) -> dict:
+    """Förslag för ett rum som inte är inställt än, utifrån rummet i HA.
+
+    Tar också hänsyn till inställningar från version 0.2 (hidden_areas,
+    hidden_entities, room_temp), så att de följer med.
+    """
+    old_hidden = set(s.get("hidden_entities", []))
+    ents = [e for e in area["entities"] if e in by_id and e not in skip and e not in old_hidden]
+
+    def first(dc_list):
+        for dc in dc_list:
+            for e in ents:
+                if e.startswith("sensor.") and by_id[e].get("attributes", {}).get("device_class") == dc:
+                    return e
+        return ""
+
+    temp = s.get("room_temp", {}).get(area["id"]) or first(("temperature",))
+    lights = [e for e in ents if e.startswith("light.")]
+    return {
+        "enabled": area["id"] not in s.get("hidden_areas", []) and bool(lights or temp),
+        "temp": temp, "humidity": first(("humidity",)), "air": first(AIR_CLASSES), "lights": lights,
+    }
+
+
+def effective_rooms(s: dict, areas: list, by_id: dict) -> list[dict]:
+    """Alla rum i HA:s ordning, med sparad inställning eller förslag."""
+    skip = auto_hidden()
+    out = []
+    for a in areas:
+        saved = s["rooms"].get(a["id"])
+        r = clean_room(saved) if saved is not None else suggest_room(a, by_id, skip, s)
+        # "Ny" bara för rum som tillkommit i HA efter att man sparat en gång
+        out.append({"id": a["id"], "name": a["name"], "new": saved is None and bool(s["rooms"]), **r})
+    return out
+
+
+def room_ids(r: dict) -> list[str]:
+    return [r[k] for k in ROOM_SLOTS if r[k]] + r["lights"]
 
 
 # --- Cache, så att flera skärmar inte belastar HA -----------------------
@@ -304,17 +360,11 @@ def dashboard() -> dict:
     areas = cache.get("areas", 60, ha.areas)
     by_id = {st["entity_id"]: st for st in states}
     wanted = configured_ids(s)
-    skip = auto_hidden() | set(s["hidden_entities"])
 
-    out_areas = []
+    rooms = [r for r in effective_rooms(s, areas, by_id) if r["enabled"]]
     area_ids: set[str] = set()
-    for a in areas:
-        if a["id"] in s["hidden_areas"]:
-            continue
-        ents = [e for e in a["entities"]
-                if e in by_id and e.split(".")[0] in AREA_DOMAINS and e not in skip]
-        area_ids.update(ents)
-        out_areas.append({"id": a["id"], "name": a["name"], "entities": ents})
+    for r in rooms:
+        area_ids.update(room_ids(r))
 
     slim = {}
     for eid, st in by_id.items():
@@ -336,13 +386,15 @@ def dashboard() -> dict:
             outdoor = cache.get("hist:" + s["outdoor_temp"], 300, lambda: outdoor_history(s["outdoor_temp"]))
         except Exception:
             outdoor = None
-    return {"settings": s, "areas": out_areas, "states": slim, "outdoor": outdoor, "demo": DEMO}
+    return {"settings": s, "rooms": rooms, "states": slim, "outdoor": outdoor, "demo": DEMO}
 
 
 def all_entities() -> dict:
     """Allt till inställningssidan: alla entiteter och alla rum, även dolda."""
+    s = load_settings()
     states = cache.get("states", 1.5, ha.states)
     areas = cache.get("areas", 60, ha.areas)
+    by_id = {st["entity_id"]: st for st in states}
     area_of = {}
     for a in areas:
         for e in a["entities"]:
@@ -355,14 +407,14 @@ def all_entities() -> dict:
             "state": st["state"], "unit": a.get("unit_of_measurement", ""),
             "dc": a.get("device_class", ""), "area": area_of.get(st["entity_id"], ""),
         })
-    return {"entities": sorted(out, key=lambda e: e["id"]), "areas": areas, "auto_hidden": sorted(auto_hidden())}
+    return {"entities": sorted(out, key=lambda e: e["id"]), "rooms": effective_rooms(s, areas, by_id)}
 
 
 def known_ids() -> set[str]:
     d = dashboard()
     ids = configured_ids(d["settings"])
-    for a in d["areas"]:
-        ids.update(a["entities"])
+    for r in d["rooms"]:
+        ids.update(room_ids(r))
     return ids
 
 

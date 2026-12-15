@@ -1,5 +1,5 @@
 // Glimt – inställningssidan (öppnas via #installningar).
-// Här väljer man vilka entiteter som är vad, och ser hur rummen i HA är indelade.
+// Här väljer man vilka rum som visas och vad de innehåller, och vilka entiteter som är vad.
 
 const FIELDS = [
   { title: "Väder", fields: [
@@ -31,6 +31,14 @@ const FIELDS = [
 ];
 
 let SET = null, ENT = null;
+let ROOMS = [];            // rummen som de ser ut i formuläret just nu
+const OPEN = new Set();    // rum som är utfällda
+
+const SLOTS = [
+  { key: "temp", label: "Temperatur", dc: "temperature" },
+  { key: "humidity", label: "Luftfuktighet", dc: "humidity" },
+  { key: "air", label: "Luftkvalitet", dc: "carbon_dioxide,aqi,pm25,pm10,pm1,volatile_organic_compounds,volatile_organic_compounds_parts" },
+];
 
 
 function entityHint(id) {
@@ -59,69 +67,67 @@ function fieldHTML(f) {
     ${f.text ? "" : `<div class="hint">${esc(entityHint(SET[f.key]))}</div>`}</div>`;
 }
 
-function areasHTML() {
-  const byId = Object.fromEntries(ENT.entities.map((e) => [e.id, e]));
-  const auto = new Set(ENT.auto_hidden || []);
-  const hidden = new Set(SET.hidden_entities);
-  const inArea = new Set(ENT.areas.flatMap((a) => a.entities));
-  const box = (e) => `<label class="ent"><input type="checkbox" data-ent="${esc(e.id)}" ${hidden.has(e.id) ? "" : "checked"}> ${esc(e.name)}</label>`;
+function searchInput(attrs, value) {
+  return `<div class="ac-wrap"><input type="text" ${attrs} value="${esc(value)}" placeholder="Skriv för att söka…"
+    autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false"></div>`;
+}
 
-  const rows = ENT.areas.map((a) => {
-    const ents = a.entities.map((id) => byId[id]).filter(Boolean);
-    const shown = ents.filter((e) => !auto.has(e.id));
-    const dom = (e) => e.id.split(".")[0];
-    const lights = shown.filter((e) => dom(e) === "light");
-    const temps = shown.filter((e) => dom(e) === "sensor" && e.dc === "temperature");
-    const hums = shown.filter((e) => dom(e) === "sensor" && e.dc === "humidity");
-    const other = shown.filter((e) => ["switch", "cover", "fan"].includes(dom(e)));
-    const autoHidden = ents.filter((e) => auto.has(e.id) && ["light", "switch", "cover", "fan", "sensor"].includes(dom(e)));
+function roomSummary(r) {
+  if (!r.enabled) return "Visas inte";
+  const n = r.lights.filter(Boolean).length;
+  const parts = [n ? `${n} ${n === 1 ? "lampa" : "lampor"}` : "Inga lampor"];
+  for (const sl of SLOTS) if (r[sl.key]) parts.push(sl.label.toLowerCase());
+  return parts.join(" · ");
+}
 
-    const parts = [];
-    if (lights.length) parts.push(`<div class="ent-group"><span>Lampor</span>${lights.map(box).join("")}</div>`);
-    if (temps.length) {
-      const chosen = SET.room_temp[a.id] && temps.some((t) => t.id === SET.room_temp[a.id]) ? SET.room_temp[a.id] : temps[0].id;
-      parts.push(`<div class="ent-group"><span>Temperatur</span>${temps.length > 1
-        ? `<select data-room-temp="${esc(a.id)}">${temps.map((t) => `<option value="${esc(t.id)}" ${t.id === chosen ? "selected" : ""}>${esc(t.name)} (${esc(t.state)} ${esc(t.unit)})</option>`).join("")}</select>`
-        : `<span class="ent">${esc(temps[0].name)}</span>`}</div>`);
-    }
-    if (hums.length) parts.push(`<div class="ent-group"><span>Luftfuktighet</span>${hums.map(box).join("")}</div>`);
-    if (other.length) parts.push(`<div class="ent-group"><span>Övrigt</span>${other.map(box).join("")}</div>`);
-    if (autoHidden.length) parts.push(`<div class="ent-group auto"><span>Döljs automatiskt</span>
-      <span class="ent">${autoHidden.map((e) => esc(e.name)).join(", ")}</span>
-      <span class="why">Konfiguration eller diagnostik, eller gömda i Home Assistant.</span></div>`);
-
-    return `<div class="area"><label class="area-head"><input type="checkbox" data-area="${esc(a.id)}" ${SET.hidden_areas.includes(a.id) ? "" : "checked"}> ${esc(a.name)}</label>
-      <div class="area-ents">${parts.join("") || "Inga lampor eller givare i det här rummet."}</div></div>`;
+function roomsHTML() {
+  const rows = ROOMS.map((r) => {
+    const area = `data-area-name="${esc(r.name)}"`;
+    const slots = SLOTS.map((sl) => `<div class="f"><label>${sl.label}</label>
+      ${searchInput(`data-room-slot="${sl.key}" data-dom="sensor" data-dc="${sl.dc}" ${area}`, r[sl.key])}
+      <div class="hint">${esc(entityHint(r[sl.key]))}</div></div>`).join("");
+    const lights = r.lights.map((id) => `<div class="multi">
+        ${searchInput(`data-room-light data-dom="light,switch" ${area}`, id)}
+        <button class="btn" data-s-act="remove" aria-label="Ta bort">${icon("close")}</button></div>
+      <div class="hint">${esc(entityHint(id))}</div>`).join("");
+    return `<details class="room-cfg${r.enabled ? "" : " off"}" data-room="${esc(r.id)}" ${OPEN.has(r.id) ? "open" : ""}>
+      <summary><span class="rc-name">${esc(r.name)}${r.new ? ' <span class="tag">Ny</span>' : ""}</span>
+        <span class="rc-sum">${esc(roomSummary(r))}</span></summary>
+      <div class="rc-body">
+        <label class="ent show"><input type="checkbox" data-room-enabled ${r.enabled ? "checked" : ""}> Visa rummet i Glimt</label>
+        ${slots}
+        <div class="f"><label>Lampor</label>${lights || '<div class="hint">Inga lampor valda.</div>'}
+          <div><button class="btn" data-s-act="add-light">+ Lägg till lampa</button></div></div>
+      </div></details>`;
   });
-  const lonely = ENT.entities.filter((e) => e.id.startsWith("light.") && !inArea.has(e.id) && !auto.has(e.id));
-  if (lonely.length) rows.push(`<div class="area"><div class="area-head">⚠ Lampor som inte ligger i något rum</div>
-    <div class="area-ents">${lonely.map((e) => esc(e.name)).join(", ")}<br>De syns inte i Glimt. Lägg dem i ett rum under Inställningar → Områden, etiketter och zoner i Home Assistant.</div></div>`);
-  return `<fieldset><legend>Rum</legend><p class="help">Rummen och vad som ligger i dem hämtas från Home Assistant.
-    Bocka ur det du inte vill se i Glimt. Det ändrar ingenting i Home Assistant.</p>${rows.join("")}</fieldset>`;
+  return `<fieldset><legend>Rum</legend><p class="help">Alla rum från Home Assistant. Tryck på ett rum för att välja om det
+    ska visas, och vilken temperatur-, luftfuktighets- och luftkvalitetsgivare och vilka lampor det har.
+    Nya rum får ett förslag utifrån vad som ligger i rummet i HA. Inget ändras i Home Assistant.</p>${rows.join("") || "<p class=\"help\">Inga rum hittades i Home Assistant.</p>"}</fieldset>`;
 }
 
 function renderSettings() {
   $("settings").innerHTML = `<div class="settings"><h1 class="serif">Inställningar</h1>
     <p class="help">Börja skriva ett namn eller ett entitets-id så får du förslag.</p>
-    ${areasHTML()}
+    ${roomsHTML()}
     ${FIELDS.map((g) => `<fieldset><legend>${esc(g.title)}</legend>${g.help ? `<p class="help">${esc(g.help)}</p>` : ""}${g.fields.map(fieldHTML).join("")}</fieldset>`).join("")}
     <div class="save-bar"><a class="btn" href="#">Avbryt</a><button class="btn primary" data-s-act="save">Spara</button></div></div>`;
 }
 
 function collect() {
-  const s = { ...SET, hidden_areas: [] };
+  const s = { ...SET };
   document.querySelectorAll("#settings [data-key]").forEach((el) => { s[el.dataset.key] = el.value.trim(); });
   for (const f of FIELDS.flatMap((g) => g.fields).filter((f) => f.list)) {
     s[f.key] = [...document.querySelectorAll(`#settings [data-list="${f.key}"]`)].map((el) => el.value.trim()).filter(Boolean);
   }
-  document.querySelectorAll("#settings [data-area]").forEach((el) => { if (!el.checked) s.hidden_areas.push(el.dataset.area); });
-  // Dolda entiteter: behåll de som inte visas i listan, lägg till de urbockade
-  const listed = [...document.querySelectorAll("#settings [data-ent]")];
-  const listedIds = new Set(listed.map((el) => el.dataset.ent));
-  s.hidden_entities = [...SET.hidden_entities.filter((id) => !listedIds.has(id)),
-    ...listed.filter((el) => !el.checked).map((el) => el.dataset.ent)];
-  s.room_temp = { ...SET.room_temp };
-  document.querySelectorAll("#settings [data-room-temp]").forEach((el) => { s.room_temp[el.dataset.roomTemp] = el.value; });
+  OPEN.clear();
+  for (const el of document.querySelectorAll("#settings details[data-room]")) {
+    const r = ROOMS.find((x) => x.id === el.dataset.room);
+    if (el.open) OPEN.add(r.id);
+    r.enabled = el.querySelector("[data-room-enabled]").checked;
+    for (const sl of SLOTS) r[sl.key] = el.querySelector(`[data-room-slot="${sl.key}"]`).value.trim();
+    r.lights = [...el.querySelectorAll("[data-room-light]")].map((i) => i.value.trim()).filter(Boolean);
+  }
+  s.rooms = Object.fromEntries(ROOMS.map((r) => [r.id, { enabled: r.enabled, temp: r.temp, humidity: r.humidity, air: r.air, lights: r.lights }]));
   return s;
 }
 
@@ -131,6 +137,14 @@ $("settings").addEventListener("click", async (ev) => {
   const act = el.dataset.sAct;
   if (act === "add") { SET = collect(); SET[el.dataset.key].push(""); renderSettings(); }
   if (act === "remove") { el.closest(".multi").querySelector("input").value = ""; SET = collect(); renderSettings(); }
+  if (act === "add-light") {
+    const id = el.closest("details").dataset.room;
+    SET = collect();
+    ROOMS.find((r) => r.id === id).lights.push("");
+    renderSettings();
+    const inputs = document.querySelectorAll(`#settings details[data-room="${CSS.escape(id)}"] [data-room-light]`);
+    inputs[inputs.length - 1]?.focus();
+  }
   if (act === "save") {
     el.disabled = true;
     try { await api("settings", collect()); location.hash = ""; }
@@ -142,18 +156,25 @@ function updateHint(inp) {
   const hint = box?.nextElementSibling;
   if (hint?.classList.contains("hint")) hint.textContent = entityHint(inp.value.trim());
 }
-$("settings").addEventListener("change", (ev) => { if (ev.target.dataset.dom) updateHint(ev.target); });
+$("settings").addEventListener("change", (ev) => {
+  if (ev.target.dataset.dom) updateHint(ev.target);
+  if ("roomEnabled" in ev.target.dataset) { SET = collect(); renderSettings(); }
+});
 
 // --- Egen förslagslista (webbläsarens <datalist> fungerar inte i HA-appen) ---
 let ac = null; // { input, list, items, active }
 
+// Sökträffar. I rummen visas entiteter från samma rum och med rätt typ först.
 function acMatches(inp) {
   const doms = inp.dataset.dom.split(",");
+  const dcs = (inp.dataset.dc || "").split(",").filter(Boolean);
+  const area = inp.dataset.areaName || "";
   const words = inp.value.toLowerCase().split(/\s+/).filter(Boolean);
+  const score = (e) => (area && e.area === area ? 2 : 0) + (dcs.includes(e.dc) ? 1 : 0);
   return ENT.entities.filter((e) => doms.includes(e.id.split(".")[0])).filter((e) => {
     const hay = `${e.id} ${e.name} ${e.area}`.toLowerCase();
     return words.every((w) => hay.includes(w));
-  }).slice(0, 40);
+  }).sort((a, b) => score(b) - score(a) || a.name.localeCompare(b.name, "sv")).slice(0, 40);
 }
 
 function acOpen(inp) {
@@ -214,6 +235,8 @@ async function route() {
   if (inSettings) {
     $("settings").innerHTML = `<p class="help">Hämtar…</p>`;
     [SET, ENT] = await Promise.all([api("settings"), api("entities")]);
+    ROOMS = ENT.rooms.map((r) => ({ ...r, lights: [...r.lights] }));
+    OPEN.clear();
     renderSettings();
     window.scrollTo(0, 0);
   } else {

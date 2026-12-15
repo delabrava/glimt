@@ -59,24 +59,17 @@ const ROOM_ICONS = [
 ];
 const roomIcon = (n) => (ROOM_ICONS.find(([re]) => re.test(n)) || [, "home"])[1];
 
-// Vald temperaturgivare för rummet, annars den första som finns
-function roomTemp(area) {
-  const chosen = D.settings.room_temp?.[area.id];
-  if (chosen && area.entities.includes(chosen)) return chosen;
-  return area.entities.find((e) => st(e)?.a.device_class === "temperature" && domainOf(e) === "sensor");
-}
+// Ett rum (från servern): { id, name, temp, humidity, air, lights: [...] }
+const roomLights = (room) => room.lights.filter(st);
+const litCount = (ids) => ids.filter((e) => st(e)?.s === "on").length;
+const lampText = (n) => `${n} ${n === 1 ? "lampa tänd" : "lampor tända"}`;
 
-function roomInfo(area) {
-  const lights = area.entities.filter((e) => domainOf(e) === "light");
-  const lit = lights.filter((e) => st(e)?.s === "on");
-  const tempId = roomTemp(area);
-  const t = tempId ? num(tempId) : null;
-  const cover = area.entities.find((e) => domainOf(e) === "cover");
+function roomInfo(room) {
+  const lights = roomLights(room), lit = litCount(lights);
   const parts = [];
-  if (cover) parts.push(st(cover).a.device_class === "garage" ? `Porten ${valText(cover).toLowerCase()}` : `${name(cover)} ${valText(cover).toLowerCase()}`);
-  if (lights.length) parts.push(lit.length ? `${lit.length} ${lit.length === 1 ? "lampa tänd" : "lampor tända"}` : "Släckt");
-  if (t != null) parts.push(temp(t));
-  return { lights, lit, sub: parts.join(" · "), coverOpen: cover && st(cover).s === "open" };
+  if (lights.length) parts.push(lit ? lampText(lit) : "Släckt");
+  if (num(room.temp) != null) parts.push(temp(num(room.temp)));
+  return { lights, lit, sub: parts.join(" · ") };
 }
 
 function pill({ act, id = "", ic, title, sub = "", lit = false }) {
@@ -85,7 +78,7 @@ function pill({ act, id = "", ic, title, sub = "", lit = false }) {
     <span class="tx"><span class="nm">${esc(title)}</span>${sub ? `<span class="sub">${esc(sub)}</span>` : ""}</span>
   </button>`;
 }
-const allLights = () => D.areas.flatMap((a) => a.entities.filter((e) => domainOf(e) === "light"));
+const allLights = () => [...new Set(D.rooms.flatMap(roomLights))];
 
 // --- Startsidan ------------------------------------------------------
 function greeting(h) {
@@ -163,12 +156,10 @@ function renderOutdoor() {
 }
 
 function renderRooms() {
-  setHTML($("rooms-title"), D.areas.length ? `${icon("sofaRoom")} Rum` : "");
-  setHTML($("rooms"), D.areas.map((a) => {
-    const r = roomInfo(a);
-    let ic = roomIcon(a.name);
-    if (ic === "garage" && r.coverOpen) ic = "garageOpen";
-    return pill({ act: "room", id: a.id, ic, title: a.name, sub: r.sub, lit: r.lit.length > 0 || r.coverOpen });
+  setHTML($("rooms-title"), D.rooms.length ? `${icon("sofaRoom")} Rum` : "");
+  setHTML($("rooms"), D.rooms.map((room) => {
+    const r = roomInfo(room);
+    return pill({ act: "room", id: room.id, ic: roomIcon(room.name), title: room.name, sub: r.sub, lit: r.lit > 0 });
   }).join(""));
 
   const lights = allLights(), lit = lights.filter((e) => st(e)?.s === "on");
@@ -177,7 +168,7 @@ function renderRooms() {
     pill({ act: "all-off", ic: "bulbOff", title: "Släck allt", lit: lit.length > 0 }),
     pill({ act: "all-on", ic: "bulbOn", title: "Tänd allt" }),
     pill({ act: "lights", ic: "bulbGroup", title: "Alla lampor",
-      sub: lit.length ? `${lit.length} ${lit.length === 1 ? "lampa tänd" : "lampor tända"}` : "Alla släckta", lit: lit.length > 0 }),
+      sub: lit.length ? lampText(lit.length) : "Alla släckta", lit: lit.length > 0 }),
   ].join(""));
 }
 
@@ -257,28 +248,20 @@ function valueRow(id, label = name(id)) {
   return `<div class="row"><div class="row-top"><span class="nm">${esc(label)}</span><span class="v">${esc(valText(id))}</span></div></div>`;
 }
 
-function roomSheet(area) {
-  const r = roomInfo(area), ents = area.entities;
-  const tempId = roomTemp(area);
-  const facts = ents.filter((e) => e === tempId || (domainOf(e) === "sensor" && st(e)?.a.device_class === "humidity"))
-    .map((e) => `<div class="fact"><b>${esc(valText(e))}</b><span>${st(e).a.device_class === "humidity" ? "Luftfuktighet" : "Temperatur"}</span></div>`);
-  const covers = ents.filter((e) => domainOf(e) === "cover").map((e) => `<div class="row"><div class="row-top">
-      <span class="nm">${esc(name(e))}</span><span class="v">${esc(valText(e))}</span>
-      <button class="btn" data-act="cover" data-id="${esc(e)}">${st(e).s === "open" ? "Stäng" : "Öppna"}</button></div></div>`);
-  const switches = ents.filter((e) => ["switch", "fan"].includes(domainOf(e))).map((e) => `<div class="row"><div class="row-top">
-      <span class="nm">${esc(name(e))}</span><button class="sw" data-act="toggle" data-id="${esc(e)}" aria-pressed="${st(e).s === "on"}"></button></div></div>`);
-  return head(roomIcon(area.name), area.name)
+function roomSheet(room) {
+  const lights = roomLights(room);
+  const facts = [[room.temp, "Temperatur"], [room.humidity, "Luftfuktighet"], [room.air, "Luftkvalitet"]]
+    .filter(([id]) => st(id)).map(([id, l]) => `<div class="fact"><b>${esc(valText(id))}</b><span>${l}</span></div>`);
+  return head(roomIcon(room.name), room.name)
     + (facts.length ? `<div class="facts">${facts.join("")}</div>` : "")
-    + covers.join("")
-    + (r.lights.length ? `<div class="group-title">Lampor</div><div class="rows">${r.lights.map(lightRow).join("")}</div>` : "")
-    + (switches.length ? `<div class="group-title">Övrigt</div><div class="rows">${switches.join("")}</div>` : "")
-    + (r.lights.length ? `<div class="actions"><button class="btn" data-act="room-off" data-id="${esc(area.id)}">Släck rummet</button>
-        <button class="btn" data-act="room-on" data-id="${esc(area.id)}">Tänd rummet</button></div>` : "");
+    + (lights.length ? `<div class="group-title">Lampor</div><div class="rows">${lights.map(lightRow).join("")}</div>
+      <div class="actions"><button class="btn" data-act="room-off" data-id="${esc(room.id)}">Släck rummet</button>
+        <button class="btn" data-act="room-on" data-id="${esc(room.id)}">Tänd rummet</button></div>` : "");
 }
 
 function lightsSheet() {
-  return head("bulbGroup", "Alla lampor") + D.areas.filter((a) => a.entities.some((e) => domainOf(e) === "light"))
-    .map((a) => `<div class="group-title">${esc(a.name)}</div><div class="rows">${a.entities.filter((e) => domainOf(e) === "light").map(lightRow).join("")}</div>`).join("");
+  return head("bulbGroup", "Alla lampor") + D.rooms.filter((r) => roomLights(r).length)
+    .map((r) => `<div class="group-title">${esc(r.name)}</div><div class="rows">${roomLights(r).map(lightRow).join("")}</div>`).join("");
 }
 
 function carSheet() {
@@ -322,8 +305,8 @@ function renderSheet(force = false) {
   if (!openSheet || !D) return;
   if (!force && Date.now() < holdSheetUntil) return;
   const { type, id } = openSheet;
-  const area = D.areas.find((a) => a.id === id);
-  const html = type === "room" && area ? roomSheet(area) : type === "lights" ? lightsSheet() : type === "car" ? carSheet()
+  const room = D.rooms.find((r) => r.id === id);
+  const html = type === "room" && room ? roomSheet(room) : type === "lights" ? lightsSheet() : type === "car" ? carSheet()
     : type === "pump" ? pumpSheet() : type === "price" ? priceSheet() : "";
   setHTML($("sheet-body"), html);
 }
@@ -354,9 +337,12 @@ async function call(domain, service, entity_id, data, optimistic) {
   setTimeout(refresh, 350);
 }
 
+// Lampor kan vara både light.* och switch.* (smarta kontakter): ett anrop per domän
 function setLights(ids, on) {
-  if (!ids.length) return;
-  call("light", on ? "turn_on" : "turn_off", ids, undefined, () => ids.forEach((e) => { if (st(e)) st(e).s = on ? "on" : "off"; }));
+  for (const domain of new Set(ids.map(domainOf))) {
+    const group = ids.filter((e) => domainOf(e) === domain);
+    call(domain, on ? "turn_on" : "turn_off", group, undefined, () => group.forEach((e) => { if (st(e)) st(e).s = on ? "on" : "off"; }));
+  }
 }
 
 document.addEventListener("click", (ev) => {
@@ -371,11 +357,10 @@ document.addEventListener("click", (ev) => {
     case "all-off": return setLights(allLights().filter((e) => st(e)?.s === "on"), false);
     case "all-on": return setLights(allLights(), true);
     case "room-off": case "room-on": {
-      const a = D.areas.find((x) => x.id === id);
-      return setLights(a.entities.filter((e) => domainOf(e) === "light"), act === "room-on");
+      const room = D.rooms.find((r) => r.id === id);
+      return setLights(roomLights(room), act === "room-on");
     }
     case "toggle": return call(domainOf(id), "toggle", [id], undefined, () => { st(id).s = st(id).s === "on" ? "off" : "on"; });
-    case "cover": return call("cover", st(id).s === "open" ? "close_cover" : "open_cover", [id]);
     case "lock": return call("lock", "lock", [S.car_lock]);
     case "unlock":
       if (!(confirmUntil.unlock > Date.now())) {
