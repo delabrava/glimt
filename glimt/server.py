@@ -64,6 +64,7 @@ DEFAULT_SETTINGS = {
     "price_tibber": "",       # "1" = hämta prisdiagram med tibber.get_prices
     "price_tibber_home": "",  # vilket hem i Tibber, om det finns flera
     "pump_name": "Värmepump", "pump_entities": [],
+    "pump_link": "",          # "Fler detaljer"; tomt = hitta NibePilot automatiskt
     "car_name": "Bil", "car_battery": "", "car_range": "", "car_charging": "",
     "car_lock": "", "car_climate": "", "car_entities": [],
     "chips": [], "brief": "",
@@ -118,6 +119,16 @@ class HomeAssistant:
 
     def call(self, domain: str, service: str, data: dict):
         self._req("POST", f"/services/{domain}/{service}", data)
+
+    def addon_link(self, name: str) -> str:
+        """Adressen till ett tilläggs sida i HA, t.ex. /hassio/ingress/abcd1234_nibepilot."""
+        req = urllib.request.Request("http://supervisor/addons", headers={"Authorization": f"Bearer {TOKEN}"})
+        with urllib.request.urlopen(req, timeout=10) as res:
+            addons = json.loads(res.read()).get("data", {}).get("addons", [])
+        for a in addons:
+            if a.get("slug", "").split("_")[-1] == name or a.get("name", "").lower() == name:
+                return f"/hassio/ingress/{a['slug']}"
+        return ""
 
     def tibber_prices(self, start: str, end: str) -> dict:
         res = self._req("POST", "/services/tibber/get_prices?return_response", {"start": start, "end": end})
@@ -388,6 +399,19 @@ def tibber_prices(home: str) -> list[list[float]]:
     return out
 
 
+def pump_link(s: dict) -> str:
+    """Länk för "Fler detaljer" hos värmepumpen: inställningen, annars NibePilot om det finns."""
+    if s["pump_link"]:
+        return s["pump_link"]
+    def fetch():
+        try:
+            return ha.addon_link("nibepilot")
+        except Exception as exc:
+            print(f"[Glimt] Kunde inte hitta NibePilot: {exc}")
+            return ""
+    return cache.get("pump_link", 600, fetch)
+
+
 def dashboard() -> dict:
     s = load_settings()
     states = cache.get("states", 1.5, ha.states)
@@ -409,7 +433,7 @@ def dashboard() -> dict:
             attrs = {k: v for k, v in st.get("attributes", {}).items() if k in AREA_ATTRS}
         elif domain == "person" or eid == "sun.sun":
             attrs = {k: v for k, v in st.get("attributes", {}).items()
-                     if k in ("friendly_name", "next_rising", "next_setting")}
+                     if k in ("friendly_name", "next_rising", "next_setting", "entity_picture")}
         else:
             continue
         slim[eid] = {"s": st["state"], "a": attrs, "t": st.get("last_changed")}
@@ -430,7 +454,8 @@ def dashboard() -> dict:
                 return None
         # Morgondagens priser kommer vid lunch; hämta om var 15:e minut och vid datumbyte
         prices = cache.get(f"tibber:{datetime.now():%Y-%m-%d}:{s['price_tibber_home']}", 900, fetch)
-    return {"settings": s, "rooms": rooms, "states": slim, "outdoor": outdoor, "prices": prices, "demo": DEMO}
+    return {"settings": s, "rooms": rooms, "states": slim, "outdoor": outdoor, "prices": prices,
+            "pump_link": pump_link(s), "demo": DEMO}
 
 
 def all_entities() -> dict:

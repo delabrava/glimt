@@ -111,11 +111,13 @@ function renderHeader() {
   setHTML($("weather"), ic ? `<span title="${esc(cond)}">${icon(ic, cls)}</span>` : "");
 
   const chips = [];
-  const chip = (ic, text, cls = "") => chips.push(`<span class="chip">${icon(ic, "i " + cls)}${esc(text)}</span>`);
+  const chip = (ic, text, cls = "", act = "") => chips.push(act
+    ? `<button class="chip" data-act="${act}">${icon(ic, "i " + cls)}${esc(text)}</button>`
+    : `<span class="chip">${icon(ic, "i " + cls)}${esc(text)}</span>`);
   if (st(S.indoor_temp)) chip("home", "Inne " + temp(num(S.indoor_temp)), "c-warm");
-  if (priceNow()) chip("flash", priceNow(), "c-lit");
+  if (priceNow()) chip("flash", priceNow(), "c-lit", "price");
   const persons = Object.keys(D.states).filter((e) => domainOf(e) === "person");
-  if (persons.length) chip("people", `${persons.filter((p) => st(p).s === "home").length} hemma`, "c-ok");
+  if (persons.length) chip("people", `${persons.filter((p) => st(p).s === "home").length} hemma`, "c-ok", "people");
   const rise = st("sun.sun")?.a.next_rising;
   if (rise) chip("sunrise", hhmm(rise), "c-warm");
   for (const id of S.chips) {
@@ -243,32 +245,61 @@ function renderHouse() {
 }
 
 // --- Popupfönster ----------------------------------------------------
+// Byggstenar i samma stil som den gamla hemskärmen:
+//   head()  rubrik i en rundad list med ikon, och stängknapp
+//   vchip() litet värde med ikon, i en centrerad rad
+//   irow()  rad med rund ikon, rubrik och en detaljrad
 function head(ic, title) {
-  return `<div class="sh-head"><span class="ic">${icon(ic)}</span><h3>${esc(title)}</h3>
+  return `<div class="sh-head"><div class="sh-title"><span class="ric">${icon(ic)}</span><h3>${esc(title)}</h3></div>
     <button class="x" data-act="close" aria-label="Stäng">${icon("close")}</button></div>`;
 }
+const vchip = (ic, text, cls = "") => `<span class="vchip">${icon(ic, "i " + cls)}${esc(text)}</span>`;
+const vchips = (list) => (list.length ? `<div class="vchips">${list.join("")}</div>` : "");
+function irow({ ic, title, sub = "", cls = "", icCls = "", right = "", below = "", act = "", href = "" }) {
+  const inner = `<span class="ric ${icCls}">${ic.startsWith("<") ? ic : icon(ic)}</span>
+    <span class="tx"><b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ""}</span>${right}`;
+  if (href) return `<a class="irow link ${cls}" href="${esc(href)}" target="_top">${inner}</a>`;
+  return `<div class="irow ${cls}"${act ? ` data-act="${act}" role="button"` : ""}><div class="irow-top">${inner}</div>${below}</div>`;
+}
+
+// Ikon och färg för ett värde, utifrån typ och enhet
+const VALUE_ICONS = {
+  temperature: ["thermo", "c-cold"], humidity: ["humidity", "c-cold"], carbon_dioxide: ["co2", "c-ok"],
+  aqi: ["co2", "c-ok"], pm25: ["co2", "c-ok"], pm10: ["co2", "c-ok"], volatile_organic_compounds: ["co2", "c-ok"],
+  frequency: ["wave", "c-cold"], power: ["flash", "c-lit"], energy: ["flash", "c-lit"], battery: ["battery", "c-ok"],
+  distance: ["road", "c-cold"], volume_flow_rate: ["airflow", "c-ok"],
+};
+const UNIT_ICONS = { DM: ["bell", "c-purple"], "m³/h": ["airflow", "c-ok"], Hz: ["wave", "c-cold"], COP: ["chartLine", "c-ok"] };
+function valueIcon(id) {
+  const a = st(id)?.a || {};
+  return VALUE_ICONS[a.device_class] || UNIT_ICONS[a.unit_of_measurement] || (/cop/i.test(id) ? UNIT_ICONS.COP : null)
+    || (/läge|mode|drift/i.test(id + a.friendly_name) ? ["fire", "c-warm"] : ["info", "c-muted"]);
+}
+const valueChip = (id) => { const [ic, cls] = valueIcon(id); return vchip(ic, valText(id), cls); };
+
 function lightRow(id) {
   const s = st(id), on = s.s === "on";
   const dim = (s.a.supported_color_modes || []).some((m) => m !== "onoff");
   const pct = on && s.a.brightness ? Math.round((s.a.brightness / 255) * 100) : 0;
-  return `<div class="row"><div class="row-top"><span class="nm">${esc(name(id))}</span>
-      ${on && dim ? `<span class="v">${pct} %</span>` : ""}
-      <button class="sw" data-act="toggle" data-id="${esc(id)}" aria-pressed="${on}" aria-label="${esc(name(id))}"></button></div>
-    ${dim && on ? `<input type="range" min="1" max="100" value="${pct}" data-bright="${esc(id)}" aria-label="Ljusstyrka">` : ""}</div>`;
+  return irow({
+    ic: on ? "bulbOn" : "bulb", icCls: on ? "on" : "", title: name(id), sub: on ? (dim ? `På · ${pct} %` : "På") : "Av",
+    cls: on ? "lit" : "",
+    right: `<button class="sw" data-act="toggle" data-id="${esc(id)}" aria-pressed="${on}" aria-label="${esc(name(id))}"></button>`,
+    below: dim && on ? `<input type="range" min="1" max="100" value="${pct}" data-bright="${esc(id)}" aria-label="Ljusstyrka">` : "",
+  });
 }
-function valueRow(id, label = name(id)) {
-  return `<div class="row"><div class="row-top"><span class="nm">${esc(label)}</span><span class="v">${esc(valText(id))}</span></div></div>`;
+function valueRow(id) {
+  const [ic, cls] = valueIcon(id);
+  return irow({ ic, icCls: cls, title: name(id), sub: valText(id) });
 }
 
 function roomSheet(room) {
   const lights = roomLights(room);
-  const facts = [[room.temp, "Temperatur"], [room.humidity, "Luftfuktighet"], [room.air, "Luftkvalitet"]]
-    .filter(([id]) => st(id)).map(([id, l]) => `<div class="fact"><b>${esc(valText(id))}</b><span>${l}</span></div>`);
   return head(roomIcon(room.name), room.name)
-    + (facts.length ? `<div class="facts">${facts.join("")}</div>` : "")
-    + (lights.length ? `<div class="group-title">Lampor</div><div class="rows">${lights.map(lightRow).join("")}</div>
-      <div class="actions"><button class="btn" data-act="room-off" data-id="${esc(room.id)}">Släck rummet</button>
-        <button class="btn" data-act="room-on" data-id="${esc(room.id)}">Tänd rummet</button></div>` : "");
+    + vchips([room.temp, room.humidity, room.air].filter(st).map(valueChip))
+    + (lights.length ? `<div class="rows">${lights.map(lightRow).join("")}</div>
+      <div class="actions"><button class="btn" data-act="room-off" data-id="${esc(room.id)}">${icon("bulbOff")} Släck rummet</button>
+        <button class="btn" data-act="room-on" data-id="${esc(room.id)}">${icon("bulbOn")} Tänd rummet</button></div>` : "");
 }
 
 function lightsSheet() {
@@ -276,24 +307,48 @@ function lightsSheet() {
     .map((r) => `<div class="group-title">${esc(r.name)}</div><div class="rows">${roomLights(r).map(lightRow).join("")}</div>`).join("");
 }
 
+// Hemma: alla personer, med bild och sedan när de är hemma eller borta
+function when(t) {
+  const d = new Date(t);
+  return d.toDateString() === new Date().toDateString() ? `kl ${hhmm(d)}` : `${d.getDate()}/${d.getMonth() + 1} kl ${hhmm(d)}`;
+}
+function avatar(id) {
+  const pic = st(id).a.entity_picture;
+  if (pic && /^(\/|https?:)/.test(pic)) return `<img src="${esc(pic)}" alt="">`;
+  return `<span class="initial">${esc((name(id)[0] || "?").toUpperCase())}</span>`;
+}
+function peopleSheet() {
+  const persons = Object.keys(D.states).filter((e) => domainOf(e) === "person");
+  return head("people", "Hemma") + `<div class="rows">${persons.map((p) => {
+    const s = st(p), t = when(s.t);
+    const sub = s.s === "home" ? `Hemma sedan ${t}` : s.s === "not_home" ? `Lämnade ${t}`
+      : ["unknown", "unavailable"].includes(s.s) ? "Okänt var" : `${s.s} sedan ${t}`;
+    return irow({ ic: avatar(p), icCls: "avatar" + (s.s === "home" ? " home" : ""), title: name(p), sub });
+  }).join("")}</div>`;
+}
+
 function carSheet() {
   const S = D.settings, lock = st(S.car_lock), locked = lock?.s === "locked";
-  const facts = [[S.car_battery, "Batteri"], [S.car_range, "Räckvidd"], [S.car_charging, "Laddning"]]
-    .filter(([id]) => st(id)).map(([id, l]) => `<div class="fact"><b>${esc(valText(id))}</b><span>${l}</span></div>`);
   const confirming = confirmUntil.unlock > Date.now();
   const actions = [];
   if (st(S.car_climate)) actions.push(`<button class="btn primary" data-act="climate">${icon("climate")} Starta klimat</button>`);
   if (lock) actions.push(locked
     ? `<button class="btn${confirming ? " warn" : ""}" data-act="unlock">${icon("unlock")} ${confirming ? "Tryck igen för att låsa upp" : "Lås upp"}</button>`
     : `<button class="btn primary" data-act="lock">${icon("lock")} Lås</button>`);
-  return head("car", S.car_name || "Bil") + `<div class="facts">${facts.join("")}</div>`
-    + `<div class="rows">${[S.car_lock, ...S.car_entities].filter(st).map((id) => valueRow(id)).join("")}</div>`
-    + `<div class="actions">${actions.join("")}</div>`;
+  const rows = [];
+  if (lock) rows.push(irow({ ic: locked ? "lock" : "unlock", icCls: locked ? "c-ok" : "c-warm", title: locked ? "Låst" : valText(S.car_lock), sub: name(S.car_lock) }));
+  rows.push(...S.car_entities.filter(st).map(valueRow));
+  return head("car", S.car_name || "Bil")
+    + vchips([S.car_battery, S.car_range, S.car_charging].filter(st).map(valueChip))
+    + `<div class="rows">${rows.join("")}</div><div class="actions">${actions.join("")}</div>`;
 }
 
 function pumpSheet() {
-  const S = D.settings;
-  return head("pump", S.pump_name || "Värmepump") + `<div class="rows">${S.pump_entities.filter(st).map((id) => valueRow(id)).join("")}</div>`;
+  const S = D.settings, ids = S.pump_entities.filter(st);
+  // De sex första som små värden överst, resten som rader
+  return head("pump", S.pump_name || "Värmepump") + vchips(ids.slice(0, 6).map(valueChip))
+    + `<div class="rows">${ids.slice(6).map(valueRow).join("")}
+      ${D.pump_link ? irow({ ic: "chartLine", title: "Fler detaljer", sub: "Öppnar NibePilot", href: D.pump_link, right: icon("openNew", "i c-muted") }) : ""}</div>`;
 }
 
 // Prisdiagram: staplar för i dag och i morgon, färgade efter dygnets snitt.
@@ -346,18 +401,17 @@ function priceChart(pts) {
 function priceSheet() {
   const S = D.settings, pts = pricePoints(S.price), w = cheapestWindow(pts);
   pricePts = pts;
-  if (!pts.length) return head("flash", "Elpris") + `<div class="facts"><div class="fact"><b>${esc(priceNow(pts) || "–")}</b><span>Just nu</span></div></div>
+  if (!pts.length) return head("flash", "Elpris") + vchips([vchip("flash", "Nu " + (priceNow(pts) || "–"), "c-lit")]) + `
     <p class="muted">Inga priser att visa än.${S.price_tibber ? " Kontrollera att Tibber-integrationen fungerar." : ""}</p>`;
   const today = pts.filter((p) => new Date(p.start).toDateString() === new Date().toDateString());
   const lo = today.length ? today.reduce((a, b) => (b.v < a.v ? b : a)) : null;
   const hi = today.length ? today.reduce((a, b) => (b.v > a.v ? b : a)) : null;
-  const fact = (v, l) => `<div class="fact"><b>${esc(v)}</b><span>${esc(l)}</span></div>`;
-  return head("flash", "Elpris") + `<div class="facts">
-    ${fact(priceNow(pts) || "–", "Just nu")}
-    ${lo ? fact(kr(lo.v), `Lägst idag, kl ${hh(lo.start)}`) : ""}
-    ${hi ? fact(kr(hi.v), `Högst idag, kl ${hh(hi.start)}`) : ""}
-    ${w ? fact(kr(w.avg), w ? windowText(w)[0].toUpperCase() + windowText(w).slice(1) : "") : ""}
-  </div>${priceChart(pts)}`;
+  return head("flash", "Elpris") + vchips([
+    vchip("flash", "Nu " + (priceNow(pts) || "–"), "c-lit"),
+    lo ? vchip("arrowDown", `${kr(lo.v)} kl ${hh(lo.start)}`, "c-ok") : "",
+    hi ? vchip("arrowUp", `${kr(hi.v)} kl ${hh(hi.start)}`, "c-warm") : "",
+    w ? vchip("clock", `${windowText(w)[0].toUpperCase() + windowText(w).slice(1)} · ${kr(w.avg)}`, "c-ok") : "",
+  ].filter(Boolean)) + priceChart(pts);
 }
 
 // Visa priset där man trycker eller drar i diagrammet
@@ -385,7 +439,7 @@ function renderSheet(force = false) {
   const { type, id } = openSheet;
   const room = D.rooms.find((r) => r.id === id);
   const html = type === "room" && room ? roomSheet(room) : type === "lights" ? lightsSheet() : type === "car" ? carSheet()
-    : type === "pump" ? pumpSheet() : type === "price" ? priceSheet() : "";
+    : type === "pump" ? pumpSheet() : type === "price" ? priceSheet() : type === "people" ? peopleSheet() : "";
   setHTML($("sheet-body"), html);
 }
 
@@ -430,7 +484,7 @@ document.addEventListener("click", (ev) => {
   const { act, id } = el.dataset, S = D?.settings;
   switch (act) {
     case "room": return showSheet("room", id);
-    case "lights": case "car": case "pump": case "price": return showSheet(act);
+    case "lights": case "car": case "pump": case "price": case "people": return showSheet(act);
     case "close": return $("sheet").close();
     case "all-off": return setLights(allLights().filter((e) => st(e)?.s === "on"), false);
     case "all-on": return setLights(allLights(), true);

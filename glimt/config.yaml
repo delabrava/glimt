@@ -1,6 +1,6 @@
 name: "Glimt"
 description: "Snabb dashboard för hemmet i sidopanelen: rum, lampor, väder, elpris, värmepump och bil."
-version: "0.4.1"
+version: "0.5.0"
 slug: "glimt"
 init: false
 arch:
@@ -8,6 +8,7 @@ arch:
   - amd64
   - armv7
 homeassistant_api: true
+hassio_api: true          # för att hitta NibePilot (länken "Fler detaljer")
 ingress: true
 ingress_port: 8099
 panel_icon: "mdi:view-dashboard-variant"

@@ -100,11 +100,15 @@ class DemoHomeAssistant:
             ("sun.sun", "below_horizon", {"next_rising": (today + timedelta(days=1, hours=8, minutes=42)).isoformat()}),
             ("person.anna", "home", {"friendly_name": "Anna"}),
             ("person.erik", "home", {"friendly_name": "Erik"}),
-            ("person.saga", "home", {"friendly_name": "Saga"}),
+            ("person.saga", "Skolan", {"friendly_name": "Saga"}),
             ("person.olle", "not_home", {"friendly_name": "Olle"}),
         ]
         self._states = {eid: {"entity_id": eid, "state": s, "attributes": a,
                               "last_changed": datetime.now().astimezone().isoformat()} for eid, s, a in rows}
+        now = datetime.now().astimezone()
+        for eid, ago in (("person.anna", timedelta(hours=5, minutes=12)), ("person.erik", timedelta(minutes=48)),
+                         ("person.saga", timedelta(hours=7)), ("person.olle", timedelta(days=2, hours=1))):
+            self._states[eid]["last_changed"] = (now - ago).isoformat()
         self._areas = [
             ("kok", "Kök", ["light.kok_tak", "light.kok_bank", "light.kok_fonster", "light.kok_skap", "sensor.kylskap_temperatur",
                      "sensor.kok_temperatur", "switch.kaffe_barnlas"]),
@@ -145,6 +149,9 @@ class DemoHomeAssistant:
     def auto_hidden(self):
         # Som HA:s entity_category: LED-indikatorer och barnlås är "konfiguration"
         return {"light.brytare_kontor_led", "switch.kaffe_barnlas"}
+
+    def addon_link(self, name):
+        return "/hassio/ingress/demo_nibepilot"
 
     def tibber_prices(self, start, end):
         # Samma format som tibber.get_prices i HA

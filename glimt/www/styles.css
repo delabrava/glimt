@@ -134,22 +134,47 @@ dialog::backdrop { background: rgba(20, 22, 26, .35); -webkit-backdrop-filter: b
   dialog { width: 100%; max-width: 100%; margin: auto 0 0; border-radius: 1.5rem 1.5rem 0 0; max-height: 90vh; }
 }
 #sheet-body { padding: 1.2rem 1.3rem calc(1.4rem + env(safe-area-inset-bottom)); }
-.sh-head { display: flex; align-items: center; gap: .7rem; margin-bottom: 1rem; }
-.sh-head h3 { margin: 0; font-size: 1.35rem; flex: 1; font-weight: 600; }
-.sh-head .ic { color: var(--lit-strong); }
-.x { border: 0; background: var(--card); width: 2.4rem; height: 2.4rem; border-radius: 50%; display: grid; place-items: center; cursor: pointer; }
+/* Rubrik: rundad list med ikon i cirkel, och rund stängknapp */
+.sh-head { display: flex; align-items: center; gap: .6rem; margin-bottom: 1rem; }
+.sh-title {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: .75rem;
+  background: color-mix(in srgb, var(--lit-strong) 14%, var(--card-solid)); border-radius: 999px; padding: .35rem 1.1rem .35rem .35rem;
+}
+.sh-title h3 { margin: 0; font-size: 1.25rem; font-weight: 600; }
+.x { border: 0; background: color-mix(in srgb, var(--lit-strong) 10%, var(--card-solid)); width: 2.8rem; height: 2.8rem;
+  border-radius: 50%; display: grid; place-items: center; cursor: pointer; flex: none; }
 
-.facts { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
-.fact { background: var(--card); border-radius: 1rem; padding: .6rem .9rem; min-width: 6.5rem; }
-.fact b { display: block; font-size: 1.4rem; font-variant-numeric: tabular-nums; }
-.fact span { color: var(--muted); font-size: .8rem; }
+/* Rund ikon (rubrik, rader, personer) */
+.ric { width: 2.7rem; height: 2.7rem; border-radius: 50%; background: var(--card-solid); display: grid; place-items: center;
+  flex: none; color: var(--text); overflow: hidden; box-shadow: 0 1px 3px rgba(0, 0, 0, .06); }
+.ric.on { color: var(--lit-strong); }
+.ric.avatar img { width: 100%; height: 100%; object-fit: cover; }
+.ric.avatar.home { box-shadow: 0 0 0 2px var(--ok); }
+.initial { font-weight: 700; font-size: 1.1rem; color: var(--muted); }
 
-.rows { display: flex; flex-direction: column; gap: .45rem; }
-.row { background: var(--card); border-radius: 1rem; padding: .7rem .9rem; }
-.row-top { display: flex; align-items: center; gap: .7rem; }
-.row-top .nm { flex: 1; font-weight: 500; }
-.row-top .v { color: var(--muted); font-variant-numeric: tabular-nums; }
-.group-title { color: var(--muted); font-size: .85rem; font-weight: 600; margin: 1rem 0 .4rem; }
+/* Små värden med ikon, centrerade */
+.vchips { display: flex; flex-wrap: wrap; justify-content: center; gap: .45rem; margin: 0 0 1rem; }
+.vchip {
+  display: inline-flex; align-items: center; gap: .4rem; white-space: nowrap; font-weight: 600; font-size: .95rem;
+  background: var(--card-solid); border-radius: 999px; padding: .5rem .9rem; box-shadow: 0 1px 3px rgba(0, 0, 0, .05);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Rader: rund ikon, rubrik, detaljrad, ev. reglage till höger */
+.rows { display: flex; flex-direction: column; gap: .5rem; }
+.irow { background: var(--card); border-radius: 1.7rem; padding: .5rem .9rem .5rem .5rem; }
+.irow-top, a.irow { display: flex; align-items: center; gap: .85rem; }
+a.irow { text-decoration: none; color: inherit; }
+.irow .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .1rem; }
+.irow .tx b { font-weight: 600; font-size: 1.02rem; }
+.irow .tx span { color: var(--muted); font-size: .88rem; }
+.irow.lit { background: var(--lit); }
+.irow input[type="range"] { margin: .5rem .4rem .2rem; width: calc(100% - .8rem); }
+.group-title { color: var(--muted); font-size: .85rem; font-weight: 600; margin: 1rem 0 .4rem .4rem; }
+
+.c-purple { color: #8a5cc7; } .c-muted { color: var(--muted); }
+button.chip { cursor: pointer; font: inherit; font-size: .85rem; font-weight: 600; color: inherit; }
+button.chip:active { transform: scale(.97); }
 
 .sw {
   width: 3.2rem; height: 1.9rem; border-radius: 999px; border: 0; cursor: pointer; flex: none;
@@ -167,7 +192,7 @@ input[type="range"] { width: 100%; margin: .7rem 0 .1rem; accent-color: var(--li
 .actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .5rem; margin-top: 1rem; }
 .btn {
   display: flex; align-items: center; justify-content: center; gap: .5rem; min-height: 3.2rem;
-  border: 0; border-radius: 1rem; background: var(--card); cursor: pointer; font-weight: 600; padding: .5rem 1rem;
+  border: 0; border-radius: 999px; background: var(--card); cursor: pointer; font-weight: 600; padding: .5rem 1.1rem;
   text-decoration: none; color: inherit;
 }
 .btn.primary { background: var(--lit-strong); color: #fff; }
