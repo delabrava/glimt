@@ -43,6 +43,8 @@ class DemoHomeAssistant:
             _light("light.kok_tak", "Kök tak", True), _light("light.kok_bank", "Köksbänk", True, 255),
             _light("light.kok_fonster", "Kök fönster", True, 120), _light("light.kok_skap", "Ovan skåp", True, 90, dim=False),
             _sensor("sensor.kok_temperatur", "Kök temperatur", 21.4, "°C", "temperature"),
+            _sensor("sensor.kylskap_temperatur", "Kylskåp temperatur", 4.1, "°C", "temperature"),
+            ("switch.kaffe_barnlas", "off", {"friendly_name": "Kaffebryggare barnlås"}),
             # Vardagsrum
             _light("light.vardagsrum_tak", "Vardagsrum tak", False), _light("light.golvlampa", "Golvlampa", True, 150),
             _light("light.fonsterlampa", "Fönsterlampa", True, 80),
@@ -53,6 +55,7 @@ class DemoHomeAssistant:
             _sensor("sensor.hall_temperatur", "Hall temperatur", 20.7, "°C", "temperature"),
             # Kontor
             _light("light.kontor_tak", "Kontor tak", False), _light("light.skrivbord", "Skrivbordslampa", True, 230),
+            _light("light.brytare_kontor_led", "Brytare kontor LED", True, 255),
             # Sovrum
             _light("light.sovrum_tak", "Sovrum tak", False), _light("light.sanglampa", "Sänglampa", False),
             _sensor("sensor.sovrum_temperatur", "Sovrum temperatur", 19.3, "°C", "temperature"),
@@ -102,11 +105,12 @@ class DemoHomeAssistant:
         self._states = {eid: {"entity_id": eid, "state": s, "attributes": a,
                               "last_changed": datetime.now().astimezone().isoformat()} for eid, s, a in rows}
         self._areas = [
-            ("kok", "Kök", ["light.kok_tak", "light.kok_bank", "light.kok_fonster", "light.kok_skap", "sensor.kok_temperatur"]),
+            ("kok", "Kök", ["light.kok_tak", "light.kok_bank", "light.kok_fonster", "light.kok_skap", "sensor.kylskap_temperatur",
+                     "sensor.kok_temperatur", "switch.kaffe_barnlas"]),
             ("vardagsrum", "Vardagsrum", ["light.vardagsrum_tak", "light.golvlampa", "light.fonsterlampa",
                                           "sensor.vardagsrum_temperatur", "sensor.vardagsrum_luftfuktighet"]),
             ("hall", "Hall & entré", ["light.hall_tak", "light.entre", "sensor.hall_temperatur"]),
-            ("kontor", "Kontor", ["light.kontor_tak", "light.skrivbord"]),
+            ("kontor", "Kontor", ["light.kontor_tak", "light.skrivbord", "light.brytare_kontor_led"]),
             ("sovrum", "Sovrum", ["light.sovrum_tak", "light.sanglampa", "sensor.sovrum_temperatur"]),
             ("garage", "Garage", ["cover.garageport", "light.garage", "sensor.garage_temperatur"]),
             ("ute", "Ute", ["light.fasad", "light.altan", "sensor.ute_temperatur"]),
@@ -123,6 +127,7 @@ class DemoHomeAssistant:
             "car_charging": "sensor.xc40_laddning", "car_lock": "lock.xc40_las",
             "car_climate": "button.xc40_starta_klimat", "car_entities": ["sensor.xc40_status", "binary_sensor.xc40_klimat"],
             "chips": ["sensor.post_idag", "sensor.karl_2"], "brief": "sensor.dagsbrief",
+            "room_temp": {"kok": "sensor.kok_temperatur"},
         }
 
     def states(self):
@@ -134,6 +139,10 @@ class DemoHomeAssistant:
 
     def areas(self):
         return [{"id": i, "name": n, "entities": e} for i, n, e in self._areas]
+
+    def auto_hidden(self):
+        # Som HA:s entity_category: LED-indikatorer och barnlås är "konfiguration"
+        return {"light.brytare_kontor_led", "switch.kaffe_barnlas"}
 
     def history(self, entity_id, start):
         now = time.time()

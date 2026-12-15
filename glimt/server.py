@@ -13,9 +13,12 @@ med påhittade värden: python3 server.py, öppna http://localhost:8099
 """
 from __future__ import annotations
 
+import base64
 import json
 import mimetypes
 import os
+import socket
+import struct
 import threading
 import time
 import urllib.parse
@@ -57,6 +60,8 @@ DEFAULT_SETTINGS = {
     "car_name": "Bil", "car_battery": "", "car_range": "", "car_charging": "",
     "car_lock": "", "car_climate": "", "car_entities": [],
     "chips": [], "brief": "", "hidden_areas": [],
+    "hidden_entities": [],   # dolda i Glimt, men kvar i HA
+    "room_temp": {},         # rum-id -> vald temperaturgivare
 }
 ENTITY_KEYS = ["weather", "outdoor_temp", "indoor_temp", "price", "power", "solar",
                "car_battery", "car_range", "car_charging", "car_lock", "car_climate", "brief"]
@@ -106,6 +111,85 @@ class HomeAssistant:
     def call(self, domain: str, service: str, data: dict):
         self._req("POST", f"/services/{domain}/{service}", data)
 
+    def auto_hidden(self) -> set[str]:
+        """Entiteter som HA märker som konfiguration/diagnostik eller som är gömda.
+
+        Det står bara i entitetsregistret, som bara går att läsa via WebSocket.
+        """
+        entries = ws_command("config/entity_registry/list")
+        return {e["entity_id"] for e in entries
+                if e.get("entity_category") in ("config", "diagnostic") or e.get("hidden_by")}
+
+
+def ws_command(msg_type: str, timeout: float = 20):
+    """Minimal WebSocket-klient (bara standardbiblioteket): logga in, skicka ett kommando, läs svaret."""
+    sock = socket.create_connection(("supervisor", 80), timeout=timeout)
+    try:
+        key = base64.b64encode(os.urandom(16)).decode()
+        sock.sendall((f"GET /core/websocket HTTP/1.1\r\nHost: supervisor\r\nUpgrade: websocket\r\n"
+                      f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+        buf = bytearray()
+        while b"\r\n\r\n" not in buf:
+            chunk = sock.recv(4096)
+            if not chunk:
+                raise ConnectionError("websocket: anslutningen stängdes")
+            buf += chunk
+        head, _, rest = bytes(buf).partition(b"\r\n\r\n")
+        if b" 101 " not in head.split(b"\r\n", 1)[0]:
+            raise ConnectionError("websocket: uppgraderingen nekades")
+        buf = bytearray(rest)
+
+        def read(n: int) -> bytes:
+            while len(buf) < n:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    raise ConnectionError("websocket: anslutningen stängdes")
+                buf.extend(chunk)
+            out = bytes(buf[:n])
+            del buf[:n]
+            return out
+
+        def recv() -> dict:
+            payload = bytearray()
+            while True:
+                b0, b1 = read(2)
+                n = b1 & 0x7F
+                if n == 126:
+                    n = struct.unpack(">H", read(2))[0]
+                elif n == 127:
+                    n = struct.unpack(">Q", read(8))[0]
+                data = read(n)
+                op = b0 & 0x0F
+                if op == 8:
+                    raise ConnectionError("websocket: stängd av HA")
+                if op in (0, 1, 2):
+                    payload += data
+                    if b0 & 0x80:
+                        return json.loads(payload)
+
+        def send(obj: dict):
+            data = json.dumps(obj).encode()
+            mask = os.urandom(4)
+            n = len(data)
+            hdr = bytes([0x81]) + (bytes([0x80 | n]) if n < 126 else
+                                   bytes([0x80 | 126]) + struct.pack(">H", n) if n < 65536 else
+                                   bytes([0x80 | 127]) + struct.pack(">Q", n))
+            sock.sendall(hdr + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+        recv()  # auth_required
+        send({"type": "auth", "access_token": TOKEN})
+        if recv().get("type") != "auth_ok":
+            raise PermissionError("websocket: inloggningen misslyckades")
+        send({"id": 1, "type": msg_type})
+        while True:
+            msg = recv()
+            if msg.get("id") == 1 and msg.get("type") == "result":
+                if not msg.get("success"):
+                    raise RuntimeError(f"websocket: {msg.get('error')}")
+                return msg["result"]
+    finally:
+        sock.close()
+
 
 if DEMO:
     from demo import DemoHomeAssistant
@@ -132,7 +216,9 @@ def clean_settings(raw: dict) -> dict:
     out = dict(DEFAULT_SETTINGS)
     for k, default in DEFAULT_SETTINGS.items():
         v = raw.get(k, default)
-        if isinstance(default, list):
+        if isinstance(default, dict):
+            out[k] = {str(a): str(b).strip() for a, b in v.items() if str(b).strip()} if isinstance(v, dict) else {}
+        elif isinstance(default, list):
             out[k] = [str(x).strip() for x in v if str(x).strip()] if isinstance(v, list) else []
         else:
             out[k] = str(v).strip()[:200]
@@ -176,6 +262,21 @@ class Cache:
 
 
 cache = Cache()
+_warned = False
+
+
+def auto_hidden() -> set[str]:
+    """Konfiguration/diagnostik-entiteter. Fungerar det inte visas allt, hellre än inget."""
+    def fetch():
+        global _warned
+        try:
+            return ha.auto_hidden()
+        except Exception as exc:
+            if not _warned:
+                print(f"[Glimt] Kunde inte läsa entitetsregistret, visar alla entiteter: {exc}")
+                _warned = True
+            return set()
+    return cache.get("auto_hidden", 120, fetch)
 
 
 def outdoor_history(entity_id: str) -> dict | None:
@@ -203,13 +304,15 @@ def dashboard() -> dict:
     areas = cache.get("areas", 60, ha.areas)
     by_id = {st["entity_id"]: st for st in states}
     wanted = configured_ids(s)
+    skip = auto_hidden() | set(s["hidden_entities"])
 
     out_areas = []
     area_ids: set[str] = set()
     for a in areas:
         if a["id"] in s["hidden_areas"]:
             continue
-        ents = [e for e in a["entities"] if e in by_id and e.split(".")[0] in AREA_DOMAINS]
+        ents = [e for e in a["entities"]
+                if e in by_id and e.split(".")[0] in AREA_DOMAINS and e not in skip]
         area_ids.update(ents)
         out_areas.append({"id": a["id"], "name": a["name"], "entities": ents})
 
@@ -252,7 +355,7 @@ def all_entities() -> dict:
             "state": st["state"], "unit": a.get("unit_of_measurement", ""),
             "dc": a.get("device_class", ""), "area": area_of.get(st["entity_id"], ""),
         })
-    return {"entities": sorted(out, key=lambda e: e["id"]), "areas": areas}
+    return {"entities": sorted(out, key=lambda e: e["id"]), "areas": areas, "auto_hidden": sorted(auto_hidden())}
 
 
 def known_ids() -> set[str]:

@@ -61,23 +61,43 @@ function fieldHTML(f) {
 
 function areasHTML() {
   const byId = Object.fromEntries(ENT.entities.map((e) => [e.id, e]));
+  const auto = new Set(ENT.auto_hidden || []);
+  const hidden = new Set(SET.hidden_entities);
   const inArea = new Set(ENT.areas.flatMap((a) => a.entities));
+  const box = (e) => `<label class="ent"><input type="checkbox" data-ent="${esc(e.id)}" ${hidden.has(e.id) ? "" : "checked"}> ${esc(e.name)}</label>`;
+
   const rows = ENT.areas.map((a) => {
     const ents = a.entities.map((id) => byId[id]).filter(Boolean);
-    const lights = ents.filter((e) => e.id.startsWith("light."));
-    const temps = ents.filter((e) => e.dc === "temperature" && e.id.startsWith("sensor."));
-    const other = ents.filter((e) => /^(switch|cover|lock|fan)\./.test(e.id));
+    const shown = ents.filter((e) => !auto.has(e.id));
+    const dom = (e) => e.id.split(".")[0];
+    const lights = shown.filter((e) => dom(e) === "light");
+    const temps = shown.filter((e) => dom(e) === "sensor" && e.dc === "temperature");
+    const hums = shown.filter((e) => dom(e) === "sensor" && e.dc === "humidity");
+    const other = shown.filter((e) => ["switch", "cover", "fan"].includes(dom(e)));
+    const autoHidden = ents.filter((e) => auto.has(e.id) && ["light", "switch", "cover", "fan", "sensor"].includes(dom(e)));
+
     const parts = [];
-    if (lights.length) parts.push(`<b>${lights.length} ${lights.length === 1 ? "lampa" : "lampor"}:</b> ${lights.map((e) => esc(e.name)).join(", ")}`);
-    if (temps.length) parts.push(`<b>Temperatur:</b> ${temps.map((e) => esc(e.name)).join(", ")}${temps.length > 1 ? " (den första visas)" : ""}`);
-    if (other.length) parts.push(`<b>Övrigt:</b> ${other.map((e) => esc(e.name)).join(", ")}`);
+    if (lights.length) parts.push(`<div class="ent-group"><span>Lampor</span>${lights.map(box).join("")}</div>`);
+    if (temps.length) {
+      const chosen = SET.room_temp[a.id] && temps.some((t) => t.id === SET.room_temp[a.id]) ? SET.room_temp[a.id] : temps[0].id;
+      parts.push(`<div class="ent-group"><span>Temperatur</span>${temps.length > 1
+        ? `<select data-room-temp="${esc(a.id)}">${temps.map((t) => `<option value="${esc(t.id)}" ${t.id === chosen ? "selected" : ""}>${esc(t.name)} (${esc(t.state)} ${esc(t.unit)})</option>`).join("")}</select>`
+        : `<span class="ent">${esc(temps[0].name)}</span>`}</div>`);
+    }
+    if (hums.length) parts.push(`<div class="ent-group"><span>Luftfuktighet</span>${hums.map(box).join("")}</div>`);
+    if (other.length) parts.push(`<div class="ent-group"><span>Övrigt</span>${other.map(box).join("")}</div>`);
+    if (autoHidden.length) parts.push(`<div class="ent-group auto"><span>Döljs automatiskt</span>
+      <span class="ent">${autoHidden.map((e) => esc(e.name)).join(", ")}</span>
+      <span class="why">Konfiguration eller diagnostik, eller gömda i Home Assistant.</span></div>`);
+
     return `<div class="area"><label class="area-head"><input type="checkbox" data-area="${esc(a.id)}" ${SET.hidden_areas.includes(a.id) ? "" : "checked"}> ${esc(a.name)}</label>
-      <div class="area-ents">${parts.join("<br>") || "Inga lampor eller givare i det här rummet."}</div></div>`;
+      <div class="area-ents">${parts.join("") || "Inga lampor eller givare i det här rummet."}</div></div>`;
   });
-  const lonely = ENT.entities.filter((e) => e.id.startsWith("light.") && !inArea.has(e.id));
+  const lonely = ENT.entities.filter((e) => e.id.startsWith("light.") && !inArea.has(e.id) && !auto.has(e.id));
   if (lonely.length) rows.push(`<div class="area"><div class="area-head">⚠ Lampor som inte ligger i något rum</div>
-    <div class="area-ents">${lonely.map((e) => esc(e.name)).join(", ")}<br>De syns inte i Glimt. Lägg dem i ett rum under Inställningar → Enheter och tjänster i Home Assistant.</div></div>`);
-  return `<fieldset><legend>Rum</legend><p class="help">Rummen hämtas från Home Assistant. Bocka ur de du inte vill se.</p>${rows.join("")}</fieldset>`;
+    <div class="area-ents">${lonely.map((e) => esc(e.name)).join(", ")}<br>De syns inte i Glimt. Lägg dem i ett rum under Inställningar → Områden, etiketter och zoner i Home Assistant.</div></div>`);
+  return `<fieldset><legend>Rum</legend><p class="help">Rummen och vad som ligger i dem hämtas från Home Assistant.
+    Bocka ur det du inte vill se i Glimt. Det ändrar ingenting i Home Assistant.</p>${rows.join("")}</fieldset>`;
 }
 
 function renderSettings() {
@@ -95,6 +115,13 @@ function collect() {
     s[f.key] = [...document.querySelectorAll(`#settings [data-list="${f.key}"]`)].map((el) => el.value.trim()).filter(Boolean);
   }
   document.querySelectorAll("#settings [data-area]").forEach((el) => { if (!el.checked) s.hidden_areas.push(el.dataset.area); });
+  // Dolda entiteter: behåll de som inte visas i listan, lägg till de urbockade
+  const listed = [...document.querySelectorAll("#settings [data-ent]")];
+  const listedIds = new Set(listed.map((el) => el.dataset.ent));
+  s.hidden_entities = [...SET.hidden_entities.filter((id) => !listedIds.has(id)),
+    ...listed.filter((el) => !el.checked).map((el) => el.dataset.ent)];
+  s.room_temp = { ...SET.room_temp };
+  document.querySelectorAll("#settings [data-room-temp]").forEach((el) => { s.room_temp[el.dataset.roomTemp] = el.value; });
   return s;
 }
 

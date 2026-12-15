@@ -59,10 +59,17 @@ const ROOM_ICONS = [
 ];
 const roomIcon = (n) => (ROOM_ICONS.find(([re]) => re.test(n)) || [, "home"])[1];
 
+// Vald temperaturgivare för rummet, annars den första som finns
+function roomTemp(area) {
+  const chosen = D.settings.room_temp?.[area.id];
+  if (chosen && area.entities.includes(chosen)) return chosen;
+  return area.entities.find((e) => st(e)?.a.device_class === "temperature" && domainOf(e) === "sensor");
+}
+
 function roomInfo(area) {
   const lights = area.entities.filter((e) => domainOf(e) === "light");
   const lit = lights.filter((e) => st(e)?.s === "on");
-  const tempId = area.entities.find((e) => st(e)?.a.device_class === "temperature" && domainOf(e) === "sensor");
+  const tempId = roomTemp(area);
   const t = tempId ? num(tempId) : null;
   const cover = area.entities.find((e) => domainOf(e) === "cover");
   const parts = [];
@@ -252,7 +259,8 @@ function valueRow(id, label = name(id)) {
 
 function roomSheet(area) {
   const r = roomInfo(area), ents = area.entities;
-  const facts = ents.filter((e) => domainOf(e) === "sensor" && ["temperature", "humidity"].includes(st(e)?.a.device_class))
+  const tempId = roomTemp(area);
+  const facts = ents.filter((e) => e === tempId || (domainOf(e) === "sensor" && st(e)?.a.device_class === "humidity"))
     .map((e) => `<div class="fact"><b>${esc(valText(e))}</b><span>${st(e).a.device_class === "humidity" ? "Luftfuktighet" : "Temperatur"}</span></div>`);
   const covers = ents.filter((e) => domainOf(e) === "cover").map((e) => `<div class="row"><div class="row-top">
       <span class="nm">${esc(name(e))}</span><span class="v">${esc(valText(e))}</span>

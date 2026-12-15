@@ -30,6 +30,18 @@ som [NibePilot](https://github.com/delabrava/nibepilot), och använder inte Love
 3. Öppna Glimt och tryck på **Inställningar** längst ner. Där ser du hur rummen är indelade,
    och där väljer du väder, elpris, värmepump och bil.
 
+### Vad som syns i rummen
+
+Rummen och vad som ligger i dem hämtas från rumsindelningen (områdena) i Home Assistant.
+Under **Inställningar → Rum** i Glimt kan du:
+
+- bocka ur hela rum eller enskilda lampor, givare och strömbrytare (det ändrar ingenting i HA),
+- välja vilken temperaturgivare som visas när ett rum har flera.
+
+Entiteter som HA märker som *konfiguration* eller *diagnostik*, till exempel LED-indikatorer
+och barnlås, och entiteter som du har gömt i HA, döljs automatiskt. Om något ligger i fel rum
+ändrar du det i HA under **Inställningar → Områden, etiketter och zoner**.
+
 Inställningarna sparas i tillägget och följer med i säkerhetskopior. Panelen syns för alla
 användare (`panel_admin: false`), så även väggplattan kan använda den om den är inloggad
 som en vanlig användare.
