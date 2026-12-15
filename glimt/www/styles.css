@@ -193,6 +193,17 @@ legend { font-weight: 600; font-size: 1.1rem; padding: 0; float: left; width: 10
   background: var(--card-solid); color: var(--text); width: 100%;
 }
 .f .hint { font-size: .8rem; color: var(--muted); }
+.ac-wrap { position: relative; flex: 1; min-width: 0; }
+.ac-list {
+  position: absolute; top: calc(100% + .25rem); left: 0; right: 0; z-index: 10;
+  max-height: 18rem; overflow-y: auto; background: var(--card-solid); border: 1px solid var(--line);
+  border-radius: .8rem; box-shadow: 0 10px 30px rgba(0, 0, 0, .15);
+}
+.ac-item { padding: .55rem .8rem; cursor: pointer; display: flex; flex-direction: column; gap: .1rem; border-bottom: 1px solid var(--line); }
+.ac-item:last-child { border-bottom: 0; }
+.ac-item span { font-size: .78rem; color: var(--muted); overflow-wrap: anywhere; }
+.ac-item:hover, .ac-item.active { background: var(--lit); }
+.ac-empty { padding: .7rem .8rem; color: var(--muted); }
 .multi { display: flex; gap: .4rem; margin-bottom: .4rem; }
 .multi .btn { min-height: auto; padding: .4rem .8rem; }
 .area { border-top: 1px solid var(--line); padding: .7rem 0; clear: both; }

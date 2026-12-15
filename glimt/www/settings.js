@@ -32,7 +32,6 @@ const FIELDS = [
 
 let SET = null, ENT = null;
 
-function datalistId(domains) { return "dl-" + domains.join("-"); }
 
 function entityHint(id) {
   const e = ENT.entities.find((x) => x.id === id);
@@ -42,9 +41,10 @@ function entityHint(id) {
 }
 
 function input(f, value, idx) {
-  const attrs = f.text ? "" : `list="${datalistId(f.domains)}" placeholder="${f.domains[0]}.…" autocomplete="off"`;
+  const attrs = f.text ? "" : `data-dom="${f.domains.join(",")}" placeholder="Skriv för att söka…"`;
   const data = f.list ? `data-list="${f.key}"` : `data-key="${f.key}"`;
-  return `<input type="text" ${data} ${attrs} value="${esc(value)}" ${idx != null ? `data-idx="${idx}"` : ""}>`;
+  const el = `<input type="text" ${data} ${attrs} value="${esc(value)}" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">`;
+  return f.text ? el : `<div class="ac-wrap">${el}</div>`;
 }
 
 function fieldHTML(f) {
@@ -81,18 +81,10 @@ function areasHTML() {
 }
 
 function renderSettings() {
-  const domainSets = [...new Set(FIELDS.flatMap((g) => g.fields).filter((f) => !f.text).map((f) => f.domains.join(",")))];
-  const lists = domainSets.map((ds) => {
-    const doms = ds.split(",");
-    const opts = ENT.entities.filter((e) => doms.includes(e.id.split(".")[0]))
-      .map((e) => `<option value="${esc(e.id)}">${esc(e.name)}${e.area ? " · " + esc(e.area) : ""}</option>`).join("");
-    return `<datalist id="${datalistId(doms)}">${opts}</datalist>`;
-  }).join("");
   $("settings").innerHTML = `<div class="settings"><h1 class="serif">Inställningar</h1>
     <p class="help">Börja skriva ett namn eller ett entitets-id så får du förslag.</p>
     ${areasHTML()}
     ${FIELDS.map((g) => `<fieldset><legend>${esc(g.title)}</legend>${g.help ? `<p class="help">${esc(g.help)}</p>` : ""}${g.fields.map(fieldHTML).join("")}</fieldset>`).join("")}
-    ${lists}
     <div class="save-bar"><a class="btn" href="#">Avbryt</a><button class="btn primary" data-s-act="save">Spara</button></div></div>`;
 }
 
@@ -118,9 +110,74 @@ $("settings").addEventListener("click", async (ev) => {
     catch (err) { el.disabled = false; alert("Kunde inte spara: " + err.message); }
   }
 });
-$("settings").addEventListener("change", (ev) => {
-  const hint = ev.target.closest(".multi")?.nextElementSibling || ev.target.nextElementSibling;
-  if (hint?.classList.contains("hint")) hint.textContent = entityHint(ev.target.value.trim());
+function updateHint(inp) {
+  const box = inp.closest(".multi") || inp.closest(".ac-wrap");
+  const hint = box?.nextElementSibling;
+  if (hint?.classList.contains("hint")) hint.textContent = entityHint(inp.value.trim());
+}
+$("settings").addEventListener("change", (ev) => { if (ev.target.dataset.dom) updateHint(ev.target); });
+
+// --- Egen förslagslista (webbläsarens <datalist> fungerar inte i HA-appen) ---
+let ac = null; // { input, list, items, active }
+
+function acMatches(inp) {
+  const doms = inp.dataset.dom.split(",");
+  const words = inp.value.toLowerCase().split(/\s+/).filter(Boolean);
+  return ENT.entities.filter((e) => doms.includes(e.id.split(".")[0])).filter((e) => {
+    const hay = `${e.id} ${e.name} ${e.area}`.toLowerCase();
+    return words.every((w) => hay.includes(w));
+  }).slice(0, 40);
+}
+
+function acOpen(inp) {
+  acClose();
+  const items = acMatches(inp);
+  const list = document.createElement("div");
+  list.className = "ac-list";
+  list.innerHTML = items.length
+    ? items.map((e, i) => `<div class="ac-item" data-i="${i}"><b>${esc(e.name)}</b>
+        <span>${esc(e.id)} · ${esc(e.state)}${e.unit ? " " + esc(e.unit) : ""}${e.area ? " · " + esc(e.area) : ""}</span></div>`).join("")
+    : `<div class="ac-empty">Inga träffar</div>`;
+  inp.parentElement.append(list);
+  ac = { input: inp, list, items, active: -1 };
+}
+
+function acClose() {
+  ac?.list.remove();
+  ac = null;
+}
+
+function acPick(i) {
+  const e = ac?.items[i];
+  if (!e) return;
+  ac.input.value = e.id;
+  updateHint(ac.input);
+  acClose();
+}
+
+function acMove(d) {
+  if (!ac || !ac.items.length) return;
+  ac.active = (ac.active + d + ac.items.length) % ac.items.length;
+  ac.list.querySelectorAll(".ac-item").forEach((el, i) => el.classList.toggle("active", i === ac.active));
+  ac.list.querySelector(".active")?.scrollIntoView({ block: "nearest" });
+}
+
+$("settings").addEventListener("focusin", (ev) => { if (ev.target.dataset.dom) acOpen(ev.target); });
+$("settings").addEventListener("input", (ev) => { if (ev.target.dataset.dom) acOpen(ev.target); });
+$("settings").addEventListener("focusout", (ev) => {
+  if (ev.target.dataset.dom) setTimeout(() => { if (ac?.input === ev.target) { acClose(); updateHint(ev.target); } }, 200);
+});
+// pointerdown i stället för click: väljs innan fältet tappar fokus, fungerar med touch
+$("settings").addEventListener("pointerdown", (ev) => {
+  const item = ev.target.closest(".ac-item");
+  if (item) { ev.preventDefault(); acPick(Number(item.dataset.i)); }
+});
+$("settings").addEventListener("keydown", (ev) => {
+  if (!ac || ev.target !== ac.input) return;
+  if (ev.key === "ArrowDown") { ev.preventDefault(); acMove(1); }
+  else if (ev.key === "ArrowUp") { ev.preventDefault(); acMove(-1); }
+  else if (ev.key === "Enter" && ac.active >= 0) { ev.preventDefault(); acPick(ac.active); }
+  else if (ev.key === "Escape") acClose();
 });
 
 async function route() {
