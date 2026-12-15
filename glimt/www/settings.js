@@ -43,11 +43,29 @@ const SLOTS = [
 ];
 
 
-function entityHint(id) {
+// Text under ett fält. Med room: varna om entiteten inte ligger i det rummet i HA.
+function hintInfo(id, room = "") {
   const e = ENT.entities.find((x) => x.id === id);
-  if (!id) return "";
-  if (!e) return "⚠ Finns inte i Home Assistant";
-  return `${e.name}: ${e.state}${e.unit ? " " + e.unit : ""}${e.area ? " · " + e.area : ""}`;
+  if (!id) return { text: "", warn: "" };
+  if (!e) return { text: "", warn: "⚠ Finns inte i Home Assistant" };
+  const text = `${e.name}: ${e.state}${e.unit ? " " + e.unit : ""}${e.area ? " · " + e.area : ""}`;
+  let warn = "";
+  if (room && e.area !== room) {
+    warn = e.area ? `⚠ Ligger i ${e.area} i Home Assistant, inte i ${room}` : `⚠ Ligger inte i något rum i Home Assistant`;
+  }
+  return { text, warn };
+}
+function entityHint(id, room = "") {
+  const h = hintInfo(id, room);
+  return [h.text, h.warn].filter(Boolean).join(" ");
+}
+function hintHTML(id, room = "") {
+  const h = hintInfo(id, room);
+  return `<div class="hint">${esc(h.text)}${h.warn ? `<span class="warn">${esc(h.warn)}</span>` : ""}</div>`;
+}
+// Antal valda entiteter i ett rum som ligger i ett annat rum (eller inget) i HA
+function roomMismatches(r) {
+  return [...SLOTS.map((sl) => r[sl.key]), ...r.lights].filter(Boolean).filter((id) => hintInfo(id, r.name).warn).length;
 }
 
 function input(f, value, idx) {
@@ -85,19 +103,24 @@ function roomSummary(r) {
   return parts.join(" · ");
 }
 
+function sumHTML(r) {
+  const n = r.enabled ? roomMismatches(r) : 0;
+  return esc(roomSummary(r)) + (n ? `<span class="warn"> · ⚠ ${n} utanför rummet</span>` : "");
+}
+
 function roomsHTML() {
   const rows = ROOMS.map((r) => {
     const area = `data-area-name="${esc(r.name)}"`;
     const slots = SLOTS.map((sl) => `<div class="f"><label>${sl.label}</label>
       ${searchInput(`data-room-slot="${sl.key}" data-dom="sensor" data-dc="${sl.dc}" ${area}`, r[sl.key])}
-      <div class="hint">${esc(entityHint(r[sl.key]))}</div></div>`).join("");
+      ${hintHTML(r[sl.key], r.name)}</div>`).join("");
     const lights = r.lights.map((id) => `<div class="multi">
         ${searchInput(`data-room-light data-dom="light,switch" ${area}`, id)}
         <button class="btn" data-s-act="remove" aria-label="Ta bort">${icon("close")}</button></div>
-      <div class="hint">${esc(entityHint(id))}</div>`).join("");
+      ${hintHTML(id, r.name)}`).join("");
     return `<details class="room-cfg${r.enabled ? "" : " off"}" data-room="${esc(r.id)}" ${OPEN.has(r.id) ? "open" : ""}>
       <summary><span class="rc-name">${esc(r.name)}${r.new ? ' <span class="tag">Ny</span>' : ""}</span>
-        <span class="rc-sum">${esc(roomSummary(r))}</span></summary>
+        <span class="rc-sum">${sumHTML(r)}</span></summary>
       <div class="rc-body">
         <label class="ent show"><input type="checkbox" data-room-enabled ${r.enabled ? "checked" : ""}> Visa rummet i Glimt</label>
         ${slots}
@@ -160,7 +183,12 @@ $("settings").addEventListener("click", async (ev) => {
 function updateHint(inp) {
   const box = inp.closest(".multi") || inp.closest(".ac-wrap");
   const hint = box?.nextElementSibling;
-  if (hint?.classList.contains("hint")) hint.textContent = entityHint(inp.value.trim());
+  if (hint?.classList.contains("hint")) hint.outerHTML = hintHTML(inp.value.trim(), inp.dataset.areaName || "");
+  const det = inp.closest("details[data-room]");
+  if (det) {
+    collect();
+    det.querySelector(".rc-sum").innerHTML = sumHTML(ROOMS.find((r) => r.id === det.dataset.room));
+  }
 }
 $("settings").addEventListener("change", (ev) => {
   if (ev.target.dataset.dom) updateHint(ev.target);

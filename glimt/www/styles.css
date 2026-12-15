@@ -222,6 +222,10 @@ legend { font-weight: 600; font-size: 1.1rem; padding: 0; float: left; width: 10
   gap: .8rem; padding: .85rem 0;
 }
 .room-cfg summary::-webkit-details-marker { display: none; }
+.room-cfg summary:focus { outline: none; }
+.room-cfg summary:focus-visible { outline: 2px solid var(--lit-strong); outline-offset: 2px; border-radius: .5rem; }
+.warn { color: var(--warm); font-weight: 600; }
+.hint .warn { display: block; margin-top: .15rem; }
 .room-cfg summary::after { content: "›"; color: var(--muted); font-size: 1.4rem; transition: transform .2s; }
 .room-cfg[open] summary::after { transform: rotate(90deg); }
 .rc-name { font-weight: 600; }
